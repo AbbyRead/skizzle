@@ -1,0 +1,804 @@
+'use strict';
+
+// Screens and the screen stack. Each screen has enter, exit, update, draw, onKey, onClick.
+// Pause, inventory and crafting are pushed on top of the game screen.
+(function (S) {
+  const g = S.gfx;
+  const view = g.view;
+  const Input = S.Input;
+  const BS = S.BS;
+  const BG = 'rgb(225,225,255)';
+  const BTN = 'rgb(200,200,200)';
+  const BTN_HOVER = 'rgb(250,225,225)';
+
+  class Screen {
+    enter() {}
+    exit() {}
+    update() {}
+    draw(g) {}
+    onKey(key, repeat) {}
+    onClick(x, y) {}
+    onWheel(dir) {}
+  }
+
+  const Screens = {
+    stack: [],
+    top() { return this.stack[this.stack.length - 1]; },
+    push(s) { this.stack.push(s); s.enter(); },
+    pop() { const s = this.stack.pop(); if (s) s.exit(); },
+    set(s) { while (this.stack.length) this.pop(); this.push(s); },
+
+    tick() {
+      Input.tick();
+      for (const e of Input.events) this.top().onKey(e.key, e.repeat);
+      for (const c of Input.takeClicks()) this.top().onClick(c.x, c.y);
+      const wheel = Input.takeWheel();
+      if (wheel) this.top().onWheel(wheel);
+      this.top().update();
+    },
+    draw() { this.top().draw(g); },
+  };
+
+  // ----- buttons -----
+  // { x, y, w, h, label, tx (text x offset), act }
+  function btn(x, y, w, h, label, act, tx = 10) { return { x, y, w, h, label, act, tx }; }
+  function drawButtons(list) {
+    for (const b of list) {
+      g.color(Input.mouseOver(b.x, b.y, b.w, b.h) ? BTN_HOVER : BTN);
+      g.rect(b.x, b.y, b.w, b.h);
+      g.color('black');
+      g.text(b.label, b.x + b.tx, b.y + 10);
+    }
+  }
+  function clickButtons(list, x, y) {
+    for (const b of list)
+      if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) { b.act(); return true; }
+    return false;
+  }
+
+  // Dark panel used by the controls and dev screens.
+  function darkBox(b, hot, active) {
+    g.color(active ? 'rgb(255,211,107)' : hot ? 'rgb(90,230,90)' : 'rgba(255,255,255,0.3)');
+    g.rect(b.x - 1, b.y - 1, b.w + 2, b.h + 2);
+    g.color(active ? 'rgb(60,50,20)' : hot ? 'rgb(20,60,30)' : 'rgb(20,28,48)');
+    g.rect(b.x, b.y, b.w, b.h);
+  }
+
+  // Draws blocks, entities and cave blackout for the current view. Caves are black
+  // unless (cellX, cellY) is that cave cell.
+  function drawWorld(g, w, cellX, cellY) {
+    const map = w.map;
+    g.color('white');
+    g.rect(0, 0, view.w, view.h);
+    const x0 = Math.max(0, Math.floor(-view.ox / BS)), x1 = Math.min(map.w - 1, Math.floor((view.w - view.ox) / BS));
+    const y0 = Math.max(0, Math.floor(-view.oy / BS)), y1 = Math.min(map.h - 1, Math.floor((view.h - view.oy) / BS));
+    const day = w.isDay();
+    // Ground and walls are drawn per 250 px block, with a faint tint that varies block to block.
+    const BL = S.BLOCK, F = S.FINE;
+    const fx0 = Math.max(0, Math.floor(-view.ox / BL)), fx1 = Math.min(map.w * F - 1, Math.floor((view.w - view.ox) / BL));
+    const fy0 = Math.max(0, Math.floor(-view.oy / BL)), fy1 = Math.min(map.h * F - 1, Math.floor((view.h - view.oy) / BL));
+    for (let fx = fx0; fx <= fx1; fx++)
+      for (let fy = fy0; fy <= fy1; fy++) {
+        const b = S.BLOCKS[map.cells[Math.floor(fx / F) * map.h + Math.floor(fy / F)]];
+        const sx = fx * BL + view.ox, sy = fy * BL + view.oy;
+        g.color(!day && b.nightColor ? b.nightColor : b.color);
+        g.rect(sx, sy, BL, BL);
+        const shade = ((fx * 73856093) ^ (fy * 19349663)) & 3;
+        if (shade) { g.color(b.solid ? 'rgba(255,255,255,' + 0.04 * shade + ')' : 'rgba(0,0,0,' + 0.04 * shade + ')'); g.rect(sx, sy, BL, BL); }
+      }
+    for (const e of w.entities) e.draw(g, view);
+    g.color('black');
+    for (let x = x0; x <= x1; x++)
+      for (let y = y0; y <= y1; y++)
+        if (S.BLOCKS[map.cells[x * map.h + y]].cave && !(x === cellX && y === cellY))
+          g.rect(x * BS + view.ox, y * BS + view.oy, BS, BS);
+  }
+
+  // ---------- Title ----------
+  // 5x7 pixel letters for the logo, drawn as solid blocks like the rest of the game.
+  const GLYPHS = {
+    S: ['.####', '#....', '#....', '.###.', '....#', '....#', '####.'],
+    K: ['#...#', '#..#.', '#.#..', '##...', '#.#..', '#..#.', '#...#'],
+    I: ['#####', '..#..', '..#..', '..#..', '..#..', '..#..', '#####'],
+    Z: ['#####', '....#', '...#.', '..#..', '.#...', '#....', '#####'],
+    L: ['#....', '#....', '#....', '#....', '#....', '#....', '#####'],
+    E: ['#####', '#....', '#....', '####.', '#....', '#....', '#####'],
+  };
+  const LOGO = 'SKIZZLE';
+
+  function drawLogo(cx, top, scale, t) {
+    const cols = LOGO.length * 6 - 1;
+    const left = Math.round(cx - cols * scale / 2);
+    for (let li = 0; li < LOGO.length; li++) {
+      const rows = GLYPHS[LOGO[li]];
+      const bob = Math.round(Math.sin(t / 400 + li * 0.6) * scale * 0.4);   // gentle wave
+      for (let r = 0; r < 7; r++)
+        for (let c = 0; c < 5; c++) {
+          if (rows[r][c] !== '#') continue;
+          const x = left + (li * 6 + c) * scale, y = top + r * scale + bob;
+          g.color('rgb(0,40,20)');
+          g.rect(x + scale * 0.5, y + scale * 0.5, scale, scale);   // shadow
+          g.color(r < 3 ? 'rgb(90,230,90)' : 'rgb(0,190,0)');        // lighter top half
+          g.rect(x, y, scale, scale);
+        }
+    }
+  }
+
+  class TitleScreen extends Screen {
+    layout() {
+      const cx = view.w / 2;
+      const scale = Math.max(3, Math.min(10, Math.floor(view.w * 0.8 / 41)));
+      const logoTop = Math.max(30, Math.round(view.h * 0.5 - 7 * scale - 120));
+      const bw = 220, bh = 38, gap = 12;
+      const top = logoTop + 7 * scale + 90;
+      const mk = (i, label, act) => btn(cx - bw / 2, top + i * (bh + gap), bw, bh, label, act);
+      return {
+        cx, scale, logoTop,
+        buttons: [
+          mk(0, 'Play', () => Screens.set(S.screens.game)),
+          mk(1, 'Controls', () => Screens.push(S.screens.controls)),
+          mk(2, 'Reset Save', () => Screens.push(S.screens.reset)),
+        ],
+      };
+    }
+
+    draw(g) {
+      const t = performance.now(), L = this.layout(), ctx = g.ctx, w = S.world;
+
+      // The whole map, zoomed out and drifting slowly behind a dark tint
+      const map = w.map;
+      const cell = Math.max(view.w / map.w, view.h / map.h) * 1.15;
+      const ox = (view.w - cell * map.w) / 2 + Math.sin(t * 0.00006) * (cell * map.w - view.w) / 2;
+      const oy = (view.h - cell * map.h) / 2 + Math.sin(t * 0.00008 + 1) * (cell * map.h - view.h) / 2;
+      const day = w.isDay();
+      const size = Math.ceil(cell);
+      for (let x = 0; x < map.w; x++)
+        for (let y = 0; y < map.h; y++) {
+          const blk = S.BLOCKS[map.cells[x * map.h + y]];
+          g.color(blk.cave ? 'black' : !day && blk.nightColor ? blk.nightColor : blk.color);
+          g.rect(Math.floor(ox + x * cell), Math.floor(oy + y * cell), size, size);
+        }
+      const dot = (m, c) => { g.color(c); g.rect(ox + m.x / BS * cell, oy + m.y / BS * cell, 4, 4); };
+      for (const m of w.blue.members) dot(m, 'rgb(90,130,255)');
+      for (const m of w.red.members) dot(m, 'rgb(255,90,90)');
+      g.color('rgba(8,14,30,0.72)');
+      g.rect(0, 0, view.w, view.h);
+
+      drawLogo(L.cx, L.logoTop, L.scale, t);
+
+      ctx.textAlign = 'center';
+      ctx.font = '14px monospace';
+      g.color('rgb(200,215,230)');
+      g.text('survive the night. build a base. win the war.', L.cx, L.logoTop + 7 * L.scale + 48);
+
+      ctx.font = '16px monospace';
+      for (const b of L.buttons) {
+        const hover = Input.mouseOver(b.x, b.y, b.w, b.h);
+        g.color(hover ? 'rgb(90,230,90)' : 'rgba(255,255,255,0.35)');
+        g.rect(b.x - 2, b.y - 2, b.w + 4, b.h + 4);                 // border
+        g.color(hover ? 'rgb(20,60,30)' : 'rgb(20,28,48)');
+        g.rect(b.x, b.y, b.w, b.h);
+        g.color(hover ? 'rgb(235,255,235)' : 'rgb(215,225,240)');
+        g.text(b.label, b.x + b.w / 2, b.y + b.h / 2 + 5);
+      }
+
+      ctx.font = '11px monospace';
+      g.color('rgba(200,215,230,0.7)');
+      g.text('Press Enter to play', L.cx, view.h - 16);
+      ctx.textAlign = 'left';
+      ctx.font = '10px sans-serif';
+    }
+
+    onKey(key, repeat) { if (key === 'enter' && !repeat) Screens.set(S.screens.game); }
+    onClick(x, y) { clickButtons(this.layout().buttons, x, y); }
+  }
+
+  // ---------- Controls ----------
+  // Click an action, press a key to bind it. A key already used elsewhere is swapped.
+  class ControlsScreen extends Screen {
+    enter() { this.listen = null; this.note = ''; }
+    exit() { this.listen = null; Input.capture = false; }
+
+    layout() {
+      const n = S.ACTIONS.length, W = Math.min(420, view.w - 40), x = view.w / 2 - W / 2;
+      const rowH = Math.max(22, Math.min(32, Math.floor((view.h - 260) / (n + 1)))), gap = 5;
+      let y = 84;
+      const rows = S.ACTIONS.map((a, i) => ({ id: a.id, label: a.label, x, y: y + i * (rowH + gap), w: W, h: rowH }));
+      y += n * (rowH + gap) + 4;
+      const invert = { x, y, w: W, h: rowH };
+      y += rowH + 14;
+      const infoY = y;
+      y += 4 * 16 + 8;
+      const bw = (W - 10) / 2;
+      const buttons = [
+        { x, y, w: bw, h: 32, label: 'Reset to Defaults', act: () => { Input.resetBinds(); this.listen = null; Input.capture = false; this.note = 'Controls reset'; } },
+        { x: x + bw + 10, y, w: bw, h: 32, label: 'Back', act: () => Screens.pop() },
+      ];
+      return { rows, invert, infoY, buttons, W, x };
+    }
+
+    startListen(id) { this.listen = id; Input.capture = true; this.note = ''; }
+    stopListen() { this.listen = null; Input.capture = false; }
+
+    draw(g) {
+      const ctx = g.ctx, L = this.layout(), cx = view.w / 2;
+      g.color('rgb(8,14,30)');
+      g.rect(0, 0, view.w, view.h);
+      ctx.textBaseline = 'middle';
+
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 22px monospace';
+      g.color('rgb(90,230,90)');
+      g.text('Controls', cx, 34);
+      ctx.font = '12px monospace';
+      g.color('rgb(200,215,230)');
+      g.text(this.listen ? 'Press a key to bind (Esc to cancel)' : 'Click an action, then press a key', cx, 58);
+      g.color('rgb(255,211,107)');
+      g.text(this.note, cx, 74);
+
+      const box = darkBox;
+
+      ctx.font = '13px monospace';
+      for (const r of L.rows) {
+        const hot = Input.mouseOver(r.x, r.y, r.w, r.h), active = this.listen === r.id;
+        box(r, hot, active);
+        ctx.textAlign = 'left';
+        g.color('rgb(215,225,240)');
+        g.text(r.label, r.x + 12, r.y + r.h / 2);
+        const kw = 116, kh = r.h - 8, kx = r.x + r.w - kw - 6, ky = r.y + 4;
+        g.color(active ? 'rgb(255,211,107)' : 'rgb(45,58,90)');
+        g.rect(kx, ky, kw, kh);
+        ctx.textAlign = 'center';
+        g.color(active ? 'rgb(30,20,0)' : 'rgb(235,245,255)');
+        g.text(active ? 'press key…' : Input.keyName(Input.key(r.id)), kx + kw / 2, ky + kh / 2);
+      }
+
+      const iv = L.invert;
+      box(iv, Input.mouseOver(iv.x, iv.y, iv.w, iv.h), false);
+      ctx.textAlign = 'left';
+      g.color('rgb(215,225,240)');
+      g.text('Invert Scroll Wheel (hotbar)', iv.x + 12, iv.y + iv.h / 2);
+      ctx.textAlign = 'right';
+      g.color(Input.invertScroll ? 'rgb(90,230,90)' : 'rgb(160,170,190)');
+      g.text(Input.invertScroll ? 'On' : 'Off', iv.x + iv.w - 12, iv.y + iv.h / 2);
+
+      ctx.font = '12px monospace';
+      ctx.textAlign = 'center';
+      g.color('rgba(200,215,230,0.7)');
+      const info = ['Mouse click / hold: Fire', 'Scroll wheel: Select hotbar slot', '0-9: Spend upgrade points', 'Escape: Pause / Back'];
+      info.forEach((t, i) => g.text(t, cx, L.infoY + i * 16));
+
+      ctx.font = '14px monospace';
+      for (const b of L.buttons) {
+        box(b, Input.mouseOver(b.x, b.y, b.w, b.h), false);
+        g.color('rgb(235,245,255)');
+        g.text(b.label, b.x + b.w / 2, b.y + b.h / 2);
+      }
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.font = '10px sans-serif';
+    }
+
+    onKey(key, repeat) {
+      if (repeat) return;
+      if (!this.listen) { if (key === 'escape') Screens.pop(); return; }
+      if (key === 'escape') { this.stopListen(); return; }
+      const id = this.listen, old = Input.key(id);
+      const res = Input.setBind(id, key);
+      if (!res.ok) { this.note = 'Esc and 0-9 are reserved'; return; }   // keep listening
+      this.stopListen();
+      if (res.swapped) {
+        const other = S.ACTIONS.find(a => a.id === res.swapped).label;
+        this.note = other + ' now uses ' + Input.keyName(old);
+      } else this.note = '';
+    }
+
+    onClick(x, y) {
+      const L = this.layout();
+      const row = L.rows.find(r => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+      if (row) { if (this.listen === row.id) this.stopListen(); else this.startListen(row.id); return; }
+      this.stopListen();
+      const iv = L.invert;
+      if (x >= iv.x && x <= iv.x + iv.w && y >= iv.y && y <= iv.y + iv.h) {
+        Input.invertScroll = !Input.invertScroll;
+        Input.saveBinds();
+        return;
+      }
+      clickButtons(L.buttons, x, y);
+    }
+  }
+
+  // ---------- Reset confirm ----------
+  class ResetScreen extends Screen {
+    buttons() {
+      const cx = view.w / 2, cy = view.h / 2;
+      return [
+        btn(cx, cy, 80, 20, 'Yes', () => { S.Save.clear(); location.reload(); }),
+        btn(cx, cy + 30, 80, 20, 'No', () => Screens.pop()),
+      ];
+    }
+    draw(g) {
+      g.color(BG);
+      g.rect(0, 0, view.w, view.h);
+      drawButtons(this.buttons());
+      g.color('black');
+      g.text('Skizzle', view.w / 2, view.h / 2 - 20);
+      g.text('Wipe the saved game?', view.w / 2, view.h / 2 - 5);
+    }
+    onClick(x, y) { clickButtons(this.buttons(), x, y); }
+  }
+
+  // ---------- Pause ----------
+  // Drawn over a dimmed, frozen copy of the game. Dev Menu only appears while dev mode is on.
+  class PauseScreen extends Screen {
+    layout() {
+      const cx = view.w / 2, bw = 240, bh = 40, gap = 12;
+      const list = [
+        { label: 'Resume', act: () => Screens.pop() },
+        { label: 'Controls', act: () => Screens.push(S.screens.controls) },
+      ];
+      if (S.dev.enabled) list.push({ label: 'Dev Menu', dev: true, act: () => Screens.push(S.screens.dev) });
+      list.push({ label: 'Quit to Title', act: () => { S.Save.write(S.world); Screens.set(S.screens.title); } });
+      const total = list.length * bh + (list.length - 1) * gap;
+      const top = Math.max(110, Math.round(view.h / 2 - total / 2 + 20));
+      list.forEach((b, i) => Object.assign(b, { x: cx - bw / 2, y: top + i * (bh + gap), w: bw, h: bh }));
+      return { buttons: list, top, cx };
+    }
+
+    draw(g) {
+      const ctx = g.ctx, L = this.layout();
+      S.screens.game.draw(g);                       // the frozen game behind the menu
+      g.color('rgba(8,14,30,0.72)');
+      g.rect(0, 0, view.w, view.h);
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = 'bold 32px monospace';
+      g.color('rgb(90,230,90)');
+      g.text('Paused', L.cx, L.top - 62);
+      ctx.font = '12px monospace';
+      g.color('rgb(200,215,230)');
+      g.text('Press Esc to resume', L.cx, L.top - 30);
+
+      ctx.font = '16px monospace';
+      for (const b of L.buttons) {
+        const hot = Input.mouseOver(b.x, b.y, b.w, b.h);
+        g.color(hot ? 'rgb(90,230,90)' : b.dev ? 'rgba(255,211,107,0.7)' : 'rgba(255,255,255,0.35)');
+        g.rect(b.x - 2, b.y - 2, b.w + 4, b.h + 4);
+        g.color(hot ? 'rgb(20,60,30)' : 'rgb(20,28,48)');
+        g.rect(b.x, b.y, b.w, b.h);
+        g.color(hot ? 'rgb(235,255,235)' : b.dev ? 'rgb(255,226,150)' : 'rgb(215,225,240)');
+        g.text(b.label, b.x + b.w / 2, b.y + b.h / 2);
+      }
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.font = '10px sans-serif';
+    }
+
+    onKey(key, repeat) { if (key === 'escape' && !repeat) Screens.pop(); }
+    onClick(x, y) { clickButtons(this.layout().buttons, x, y); }
+  }
+
+  // ---------- Inventory + Crafting ----------
+  // One screen: the 36-slot backpack on one side (click two slots to swap), recipes on the other.
+  // The first row is the hotbar. Wide windows put them side by side, narrow ones stack them.
+  const SLOT = 40, SGAP = 4, COLS = 10, ROWS = Math.ceil(S.INV_SIZE / COLS);
+  const GRID_W = COLS * SLOT + (COLS - 1) * SGAP;
+  const HOT_GAP = 26;                       // extra space under the hotbar row (holds the BACKPACK label)
+  const CRAFT_W = 300;
+
+  class InventoryScreen extends Screen {
+    enter() { this.held = null; this.from = -1; this.dragging = false; this.recipe = 0; this.note = ''; this.noteGood = false; }
+    exit() {
+      // Anything still on the cursor goes back into the backpack.
+      if (this.held) { S.world.player.inv.add(this.held.item, this.held.count); this.held = null; }
+    }
+
+    // Minecraft-style: clicking a stack picks it up onto the cursor; clicking a slot with a stack
+    // on the cursor drops it (empty slot: place, same item: merge, other item: swap).
+    clickSlot(i) {
+      const inv = S.world.player.inv, slot = inv.slots[i];
+      if (!this.held) {
+        if (slot.count <= 0) return;
+        this.held = { item: slot.item, count: slot.count };
+        this.from = i;
+        this.dragging = true;               // releasing the button over another slot drops it there
+        slot.item = S.ITEMS.none; slot.count = 0;
+        return;
+      }
+      if (slot.count <= 0) { slot.item = this.held.item; slot.count = this.held.count; this.held = null; }
+      else if (slot.item === this.held.item) { slot.count += this.held.count; this.held = null; }
+      else {
+        const t = { item: slot.item, count: slot.count };
+        slot.item = this.held.item; slot.count = this.held.count;
+        this.held = t;
+        this.from = i;
+      }
+    }
+
+    update() {
+      // Drag support: press on a stack, move, release over a slot to drop it there.
+      if (!this.dragging || Input.mouse.down) return;
+      this.dragging = false;
+      if (!this.held) return;
+      const i = this.slotAt(Input.mouse.x, Input.mouse.y);
+      if (i < 0) { this.putBack(); }
+      else if (i !== this.from) this.clickSlot(i);   // released on the origin slot: stays on the cursor (click mode)
+    }
+
+    // Return the held stack to the slot it came from (or anywhere with room).
+    putBack() {
+      const inv = S.world.player.inv, h = this.held;
+      if (!h) return;
+      const slot = inv.slots[this.from];
+      if (slot && slot.count <= 0) { slot.item = h.item; slot.count = h.count; }
+      else inv.add(h.item, h.count);
+      this.held = null;
+    }
+
+    layout() {
+      const wide = view.w >= GRID_W + CRAFT_W + 24 + 40;
+      const totalW = wide ? GRID_W + 24 + CRAFT_W : GRID_W;
+      const left = Math.round(view.w / 2 - totalW / 2);
+      const top = 110;
+      const gridH = ROWS * SLOT + (ROWS - 1) * SGAP + HOT_GAP;
+      const slots = [];
+      for (let i = 0; i < S.INV_SIZE; i++) {
+        const r = Math.floor(i / COLS), c = i % COLS;
+        slots.push({ x: left + c * (SLOT + SGAP), y: top + r * (SLOT + SGAP) + (r > 0 ? HOT_GAP : 0), w: SLOT, h: SLOT });
+      }
+      const cx = wide ? left + GRID_W + 24 : left;
+      let cy = wide ? top : top + gridH + 36;
+      const cards = S.RECIPES.map((r, i) => {
+        const h = 8 + 40 + 4 + r.ing.length * 15 + 8;
+        const card = { x: cx, y: cy, w: wide ? CRAFT_W : GRID_W, h, i, recipe: r };
+        card.btn = { x: card.x + card.w - 82, y: card.y + 12, w: 72, h: 28 };
+        cy += h + 8;
+        return card;
+      });
+      return { left, top, totalW, wide, slots, cards, craftX: cx, craftTop: wide ? top : top + gridH + 36, bottom: Math.max(cy, top + gridH) };
+    }
+
+    slotAt(x, y) {
+      const L = this.layout();
+      return L.slots.findIndex(s => x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h);
+    }
+
+    canCraft(r) { return r.ing.every(([item, n]) => S.world.player.inv.has(item, n)); }
+
+    craft(r) {
+      const inv = S.world.player.inv, name = r.product[0].name;
+      if (inv.craft(r)) { this.note = 'Crafted ' + name; this.noteGood = true; }
+      else { this.note = this.canCraft(r) ? 'Inventory full' : 'Missing ingredients for ' + name; this.noteGood = false; }
+    }
+
+    draw(g) {
+      const ctx = g.ctx, inv = S.world.player.inv, L = this.layout(), cx = view.w / 2;
+      g.color('rgb(8,14,30)');
+      g.rect(0, 0, view.w, view.h);
+      ctx.textBaseline = 'middle';
+
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 22px monospace';
+      g.color('rgb(90,230,90)');
+      g.text('Inventory', cx, 34);
+      ctx.font = '12px monospace';
+      g.color('rgb(200,215,230)');
+      g.text('Click a stack to pick it up, click a slot to drop it', cx, 58);
+      g.color(this.noteGood ? 'rgb(90,230,90)' : 'rgb(255,211,107)');
+      g.text(this.note, cx, 76);
+
+      // section labels
+      ctx.textAlign = 'left';
+      ctx.font = 'bold 12px monospace';
+      g.color('rgb(160,175,200)');
+      g.text('HOTBAR', L.left, L.top - 12);
+      g.text('BACKPACK', L.left, L.top + SLOT + (SGAP + HOT_GAP) / 2);
+      g.text('CRAFTING', L.craftX, L.craftTop - 12);
+
+      // slots
+      const hov = this.slotAt(Input.mouse.x, Input.mouse.y);
+      ctx.font = 'bold 11px monospace';
+      for (let i = 0; i < S.INV_SIZE; i++) {
+        const s = L.slots[i], slot = inv.slots[i];
+        const active = false, hot = i === hov, isHotbar = i < S.HOTBAR_SIZE;
+        darkBox(s, hot && !active, active);
+        if (isHotbar && !active && !hot) { g.color('rgb(30,40,70)'); g.rect(s.x, s.y, s.w, s.h); }
+        if (i === inv.hotbar) { g.color('rgb(150,60,230)'); g.outline(s.x + 1, s.y + 1, s.w - 2, s.h - 2); }
+        g.icon(slot.item, s.x + 4, s.y + 4);
+        if (slot.count > 0) {
+          ctx.textAlign = 'right';
+          g.color('rgb(235,245,255)');
+          g.text(String(slot.count), s.x + s.w - 4, s.y + s.h - 8);
+        }
+      }
+
+      // recipes
+      for (const c of L.cards) {
+        const r = c.recipe, ok = this.canCraft(r), chosen = c.i === this.recipe;
+        const hotCard = Input.mouseOver(c.x, c.y, c.w, c.h);
+        darkBox(c, hotCard && !chosen, chosen);
+        g.icon(r.product[0], c.x + 8, c.y + 8);
+        ctx.textAlign = 'left';
+        ctx.font = 'bold 14px monospace';
+        g.color('rgb(235,245,255)');
+        g.text((r.product[1] > 1 ? r.product[1] + 'x ' : '') + r.product[0].name, c.x + 48, c.y + 28);
+
+        const b = c.btn, bh = Input.mouseOver(b.x, b.y, b.w, b.h);
+        g.color(ok ? (bh ? 'rgb(90,230,90)' : 'rgb(0,190,0)') : 'rgba(255,255,255,0.15)');
+        g.rect(b.x, b.y, b.w, b.h);
+        ctx.textAlign = 'center';
+        ctx.font = 'bold 13px monospace';
+        g.color(ok ? 'rgb(8,30,12)' : 'rgb(120,135,160)');
+        g.text('Craft', b.x + b.w / 2, b.y + b.h / 2);
+
+        ctx.textAlign = 'left';
+        ctx.font = '12px monospace';
+        r.ing.forEach(([item, n], k) => {
+          const have = inv.count(item), enough = have >= n;
+          g.color(enough ? 'rgb(120,235,120)' : 'rgb(255,120,120)');
+          g.text(n + ' ' + item.name, c.x + 14, c.y + 62 + k * 15);
+          ctx.textAlign = 'right';
+          g.color('rgb(160,175,200)');
+          g.text('have ' + have, c.x + c.w - 14, c.y + 62 + k * 15);
+          ctx.textAlign = 'left';
+        });
+      }
+
+      // tooltip
+      if (!this.held && hov >= 0 && inv.slots[hov].count > 0) {
+        const m = Input.mouse, name = inv.slots[hov].item.name;
+        ctx.font = '12px monospace';
+        ctx.textAlign = 'left';
+        const tw = Math.ceil(ctx.measureText(name).width) + 20;
+        const tx = Math.min(m.x + 14, view.w - tw - 4), ty = m.y + 16;
+        darkBox({ x: tx, y: ty, w: tw, h: 24 }, false, false);
+        g.color('rgb(235,245,255)');
+        g.text(name, tx + 10, ty + 12);
+      }
+
+      if (this.held) {
+        const m = Input.mouse, hx = m.x - 16, hy = m.y - 16;
+        g.icon(this.held.item, hx, hy);
+        ctx.font = 'bold 11px monospace';
+        ctx.textAlign = 'right';
+        g.color('rgb(0,0,0)');
+        g.text(String(this.held.count), hx + 33, hy + 25);
+        g.color('rgb(235,245,255)');
+        g.text(String(this.held.count), hx + 32, hy + 24);
+      }
+
+      ctx.textAlign = 'center';
+      ctx.font = '12px monospace';
+      g.color('rgba(200,215,230,0.7)');
+      g.text('Enter: craft selected    ' + Input.keyName(Input.key('inventory')) + ' / Esc: close', cx, view.h - 18);
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.font = '10px sans-serif';
+    }
+
+    onKey(key, repeat) {
+      if (repeat) return;
+      if (key === Input.key('inventory') || key === 'escape') Screens.pop();
+      else if (key === 'enter') this.craft(S.RECIPES[this.recipe]);
+    }
+
+    onClick(x, y) {
+      const L = this.layout(), inside = (b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+      for (const c of L.cards) {
+        if (!inside(c)) continue;
+        this.recipe = c.i;
+        if (inside(c.btn)) this.craft(c.recipe);
+        return;
+      }
+      const i = this.slotAt(x, y);
+      if (i >= 0) this.clickSlot(i);
+    }
+  }
+
+  // ---------- Dev menu ----------
+  // Testing cheats. The Toggle Dev Menu key (game screen) turns this on; it adds a Dev Menu button
+  // to the pause menu. Nothing here is saved, and turning dev mode off clears the toggles.
+  // Cheats only change player state/inventory/time, never update logic.
+  S.dev = { enabled: false, god: false, freeze: false, frozenAt: 0, botInfo: false };
+
+  // God mode pins hp at max health by replacing the player's `hp` with a getter whose writes are
+  // ignored, so damage code runs untouched but can never kill the player.
+  function setGod(on) {
+    const p = S.world.player;
+    S.dev.god = on;
+    if (on) {
+      Object.defineProperty(p, 'hp', { configurable: true, enumerable: true, get() { return this.upgrades[1]; }, set() {} });
+    } else {
+      const hp = p.upgrades[1];
+      delete p.hp;
+      p.hp = hp;
+    }
+  }
+  function setDev(on) {
+    if (!on) { if (S.dev.god) setGod(false); S.dev.freeze = false; S.dev.botInfo = false; }
+    S.dev.enabled = on;
+  }
+
+  class DevScreen extends Screen {
+    enter() { this.note = ''; }
+
+    items() {
+      const w = S.world, p = w.player, I = S.ITEMS, d = S.dev;
+      const give = (list) => {
+        let missed = 0;
+        for (const [item, n] of list) if (!p.inv.add(item, n)) missed++;
+        return missed ? 'Inventory full: ' + missed + ' item type(s) not added' : 'Items added';
+      };
+      return [
+        { label: '+1 Upgrade Point', act: () => { p.kills++; return 'Upgrade points: ' + p.kills; } },
+        { label: '+10 Upgrade Points', act: () => { p.kills += 10; return 'Upgrade points: ' + p.kills; } },
+        { label: 'Heal & Refill Stats', act: () => { p.hp = p.upgrades[1]; p.hunger = 10000; p.thirst = 10000; p.warmth = 5000; return 'Stats refilled'; } },
+        { label: 'Give Crafting Materials', act: () => give([[I.wood, 100], [I.stick, 100], [I.stone, 100], [I.coal, 100]]) },
+        { label: 'Give Buildables (1 each)', act: () => give([[I.campfire, 1], [I.teleportPad, 1], [I.turret, 1]]) },
+        { label: 'Give Food & Water (x50)', act: () => give([[I.berry, 50], [I.water, 50], [I.leaf, 50]]) },
+        { label: 'God Mode: ' + (d.god ? 'On' : 'Off'), on: d.god, act: () => { setGod(!d.god); return 'God mode ' + (d.god ? 'on' : 'off'); } },
+        { label: 'Freeze Time: ' + (d.freeze ? 'On' : 'Off'), on: d.freeze, act: () => { d.freeze = !d.freeze; d.frozenAt = w.time; return 'Time ' + (d.freeze ? 'frozen' : 'running'); } },
+        { label: 'Bot Info Overlay: ' + (d.botInfo ? 'On' : 'Off'), on: d.botInfo, act: () => { d.botInfo = !d.botInfo; return 'Bot info ' + (d.botInfo ? 'on' : 'off'); } },
+        { label: 'Bot Needs: ' + (S.BOT_NEEDS ? 'On' : 'Off'), on: S.BOT_NEEDS, act: () => { S.BOT_NEEDS = !S.BOT_NEEDS; return 'Bot needs ' + (S.BOT_NEEDS ? 'on' : 'off'); } },
+        { label: 'Set Day', act: () => { w.time = 0; d.frozenAt = 0; return 'Daytime'; } },
+        { label: 'Set Night', act: () => { w.time = S.DAY_END; d.frozenAt = S.DAY_END; return 'Night time'; } },
+        { label: 'Teleport to Base', act: () => { p.team.spawn(p); return 'Teleported to a base'; } },
+      ];
+    }
+
+    layout() {
+      const items = this.items(), W = Math.min(360, view.w - 40), x = view.w / 2 - W / 2;
+      const rowH = Math.max(22, Math.min(32, Math.floor((view.h - 190) / (items.length + 1)))), gap = 5;
+      let y = 84;
+      const rows = items.map((it, i) => Object.assign(it, { x, y: y + i * (rowH + gap), w: W, h: rowH }));
+      y += items.length * (rowH + gap) + 8;
+      return { rows, back: { x, y, w: W, h: 32, label: 'Back' } };
+    }
+
+    draw(g) {
+      const ctx = g.ctx, L = this.layout(), cx = view.w / 2;
+      g.color('rgb(8,14,30)');
+      g.rect(0, 0, view.w, view.h);
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 22px monospace';
+      g.color('rgb(255,211,107)');
+      g.text('Dev Menu', cx, 34);
+      ctx.font = '12px monospace';
+      g.color('rgb(200,215,230)');
+      g.text('Testing cheats. Not saved.', cx, 58);
+      g.color('rgb(90,230,90)');
+      g.text(this.note, cx, 74);
+      ctx.font = '13px monospace';
+      for (const r of L.rows) {
+        darkBox(r, Input.mouseOver(r.x, r.y, r.w, r.h), r.on);
+        g.color(r.on ? 'rgb(255,235,170)' : 'rgb(235,245,255)');
+        g.text(r.label, r.x + r.w / 2, r.y + r.h / 2);
+      }
+      const b = L.back;
+      darkBox(b, Input.mouseOver(b.x, b.y, b.w, b.h), false);
+      g.color('rgb(235,245,255)');
+      g.text(b.label, b.x + b.w / 2, b.y + b.h / 2);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.font = '10px sans-serif';
+    }
+
+    onKey(key, repeat) { if (key === 'escape' && !repeat) Screens.pop(); }
+
+    onClick(x, y) {
+      const L = this.layout();
+      const row = L.rows.find(r => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+      if (row) { this.note = row.act(); return; }
+      const b = L.back;
+      if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) Screens.pop();
+    }
+  }
+
+  // ---------- Game ----------
+  class GameScreen extends Screen {
+    constructor() { super(); }
+
+    update() {
+      const w = S.world, p = w.player;
+      w.update();
+      S.deathLog.tick();
+      if (S.dev.freeze) w.time = S.dev.frozenAt;   // dev: hold the time of day
+
+      // hold the mouse (or autofire) to shoot at the cursor
+      if (Input.mouse.down || p.autofire) {
+        const b = p.firstFreeBullet();
+        if (b) b.launch(Input.mouseWorld(p));
+      }
+
+      // movement: each axis checks only the top-left point, so diagonals are faster
+      const sp = p.upgrades[0] * S.PLAYER_SPEED, map = w.map;
+      const step = (nx, ny) => {
+        if (map.solidAt(nx, ny)) return;
+        p.setPos(nx, ny);
+        p.hunger--;
+        p.warmth = Math.min(p.warmth + 1, 10000);
+      };
+      if (Input.isDown('left')) step(p.x - sp, p.y);
+      if (Input.isDown('up')) step(p.x, p.y - sp);
+      if (Input.isDown('down')) step(p.x, p.y + sp);
+      if (Input.isDown('right')) step(p.x + sp, p.y);
+
+    }
+
+    onKey(key, repeat) {
+      const w = S.world, p = w.player, K = Input.key;
+      if (key >= '0' && key <= '9' && key.length === 1) { p.spendPoint(w, +key); return; }
+      if (key === 'escape') { if (!repeat) Screens.push(S.screens.pause); }
+      else if (key === K('use')) this.use(w);
+      else if (key === K('autofire')) { if (!repeat) p.autofire = !p.autofire; }
+      else if (key === K('inventory')) { if (!repeat) Screens.push(S.screens.inventory); }
+      else if (key === K('craft')) { if (!repeat) Screens.push(S.screens.inventory); }
+      else if (key === K('hotbarPrev')) this.scrollHotbar(-1);
+      else if (key === K('hotbarNext')) this.scrollHotbar(1);
+      else if (key === K('dev')) { if (!repeat) setDev(!S.dev.enabled); }
+    }
+
+    onWheel(n) { this.scrollHotbar(Input.invertScroll ? -n : n); }
+
+    // Move the selected hotbar slot by n, wrapping around the ends.
+    scrollHotbar(n) {
+      const inv = S.world.player.inv, size = S.HOTBAR_SIZE;
+      inv.hotbar = (((inv.hotbar + n) % size) + size) % size;
+    }
+
+    // Use key (E): use everything within 40 px, then the selected item.
+    use(w) {
+      const p = w.player, list = w.entities, n = list.length;
+      for (let i = 0; i < n; i++) {
+        const e = list[i];
+        if (e.usable && S.dist(e, p) < 40) e.use(w);
+      }
+      const slot = p.inv.selected();
+      if (slot.count > 0 && slot.item.use && slot.item.use(w, slot)) slot.count--;
+      p.inv.normalize();
+    }
+
+    draw(g) {
+      const w = S.world, p = w.player;
+      g.beginWorld(S.ZOOM);
+      view.follow(p);
+      drawWorld(g, w, Math.floor(p.x / BS), Math.floor(p.y / BS));
+      g.endWorld();
+      this.hud(g, w, p);
+    }
+
+    hud(g, w, p) {
+      S.hud.draw(w, p);
+      if (!S.dev.enabled) return;
+      // small tag so it's obvious dev mode is on (and which cheats are running)
+      const ctx = g.ctx, parts = ['DEV'];
+      if (S.dev.god) parts.push('GOD');
+      if (S.dev.freeze) parts.push('TIME FROZEN');
+      const text = parts.join(' · ');
+      ctx.font = 'bold 11px monospace'; ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
+      const tw = Math.ceil(ctx.measureText(text).width) + 16, cx = view.w / 2;
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.beginPath(); ctx.roundRect(cx - tw / 2, 8, tw, 20, 6); ctx.fill();
+      ctx.fillStyle = '#ffd36b';
+      ctx.fillText(text, cx, 18.5);
+      ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left'; ctx.font = '10px sans-serif';
+    }
+  }
+
+  S.Screens = Screens;
+  S.screens = {};   // filled in by main.js once the world exists
+  S.makeScreens = function () {
+    S.screens.title = new TitleScreen();
+    S.screens.controls = new ControlsScreen();
+    S.screens.reset = new ResetScreen();
+    S.screens.game = new GameScreen();
+    S.screens.pause = new PauseScreen();
+    S.screens.inventory = new InventoryScreen();
+    S.screens.dev = new DevScreen();
+  };
+})(Skizzle);

@@ -1,69 +1,26 @@
 <!DOCTYPE html>
 <html>
-    <head>
-        <meta charset="UTF-8"/>
-        <title>Skizzle</title>
-        <link rel="stylesheet" type="text/css" href="./CSS/style.css"/>
-    </head>
-    <body>
-        <canvas id="canvas"></canvas>
-        <script src="./JS/Helpers/moveTo.js"></script>
-        <script src="./JS/Helpers/BlockAt.js"></script>
-        <script src="./JS/Helpers/BounceOff.js"></script>
-        <script src="./JS/Framework/Graphics.js"></script>
-        <script src="./JS/Framework/Block.js"></script>
-        <script src="./JS/Framework/Item.js"></script>
-        <script src="./JS/Framework/Recipe.js"></script>
-        <script src="./JS/Framework/Screen.js"></script>
-        <script src="./JS/Screens/GameMain.js"></script>
-        <script src="./JS/Screens/GameInventory.js"></script>
-        <script src="./JS/Screens/GameTitle.js"></script>
-        <script src="./JS/Screens/GameControls.js"></script>
-        <script src="./JS/Screens/GamePause.js"></script>
-        <script src="./JS/Screens/GameCraftSel.js"></script>
-        <script src="./JS/Screens/GameCraft.js"></script>
-        <script src="./JS/Screens/GameReset.js"></script>
-
-        <script src="./JS/Framework/Sprite.js"></script>
-        <script src="./JS/Framework/ObjFn.js"></script>
-        <script src="./JS/Framework/Draw.js"></script>
-        <script src="./JS/Framework/Mouse.js"></script>
-        <script src="./JS/Framework/Key.js"></script>
-        <script src="./JS/Framework/Window.js"></script>
-        <script src="./JS/Framework/Save.js"></script>
-
-        <script src="./JS/Helpers/Map.js"></script>
-        <script src="./JS/Framework/Upgrade.js"></script>
-        <script src="./JS/Sprites/Bullet.js"></script>
-        <script src="./JS/Sprites/Player.js"></script>
-        <script src="./JS/Sprites/Bot.js"></script>
-        <script src="./JS/Sprites/Tree.js"></script>
-        <script src="./JS/Sprites/Rock.js"></script>
-        <script src="./JS/Sprites/Lake.js"></script>
-        <script src="./JS/Sprites/Bush.js"></script>
-        <script src="./JS/Sprites/Turret.js"></script>
-        <script src="./JS/Sprites/Campfire.js"></script>
-        <script src="./JS/Sprites/TeleportPad.js"></script>
-
-        <script src="./JS/Blocks/0.js"></script>
-        <script src="./JS/Blocks/1.js"></script>
-        <script src="./JS/Blocks/2.js"></script>
-        <script src="./JS/Blocks/3.js"></script>
-        <script src="./JS/Blocks/4.js"></script>
-        <script src="./JS/Items/Sappling.js"></script>
-        <script src="./JS/Items/Stick.js"></script>
-        <script src="./JS/Items/Leaf.js"></script>
-        <script src="./JS/Items/Wood.js"></script>
-        <script src="./JS/Items/Water.js"></script>
-        <script src="./JS/Items/Stone.js"></script>
-        <script src="./JS/Items/Gold.js"></script>
-        <script src="./JS/Items/Salt.js"></script>
-        <script src="./JS/Items/Coal.js"></script>
-        <script src="./JS/Items/Berry.js"></script>
-        <script src="./JS/Items/Turret.js"></script>
-        <script src="./JS/Items/Campfire.js"></script>
-        <script src="./JS/Items/TeleportPad.js"></script>
-
-
-    </body>
+<head>
+  <meta charset="UTF-8"/>
+  <title>Skizzle</title>
+  <link rel="stylesheet" href="./style.css"/>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+  <!-- Plain scripts (no modules) so this file works when opened by double-click. -->
+  <script src="./src/core.js"></script>
+  <script src="./src/data.js"></script>
+  <script src="./src/mapgen.js"></script>
+  <script src="./src/gfx.js"></script>
+  <script src="./src/sprites.js"></script>
+  <script src="./src/input.js"></script>
+  <script src="./src/world.js"></script>
+  <script src="./src/entities.js"></script>
+  <script src="./src/brain.js"></script>
+  <script src="./src/needs.js"></script>
+  <script src="./src/hud.js"></script>
+  <script src="./src/save.js"></script>
+  <script src="./src/screens.js"></script>
+  <script src="./src/main.js"></script>
+</body>
 </html>
