@@ -18,8 +18,8 @@
   function nameOf(f) {
     if (typeof f === 'string') return { t: f, c: '#ffb36b' };
     if (f instanceof S.Player) return { t: 'You', c: '#ffffff' };
-    if (f instanceof S.Turret) return { t: 'Turret', c: TEAM_TXT.blue };
-    return { t: f.team.name + ' bot ' + f.num, c: TEAM_TXT[f.team.name] };
+    if (f instanceof S.Turret) return { t: f.decoy ? 'Decoy' : 'Turret', c: TEAM_TXT.blue };
+    return { t: f.name || f.team.name + ' bot ' + f.num, c: TEAM_TXT[f.team.name] };
   }
   const mine = f => f instanceof S.Player || f instanceof S.Turret;
 
@@ -50,8 +50,9 @@
     // A bullet kill. (vx, vy) is where the victim was, taken before it respawned.
     // `upgrade` is the upgrade index a bot picked, or undefined.
     kill(victim, killer, upgrade, vx, vy) {
-      if (!this.relevant(victim, vx, vy, killer)) return;
+      if (!this.relevant(victim, vx, vy, killer)) { if (killer && killer.brain) killer.brain.revenge = false; return; }
       const segs = [nameOf(victim), { t: victim instanceof S.Player ? ' were killed by ' : ' killed by ', c: GREY }, nameOf(killer)];
+      if (killer.brain && killer.brain.revenge) { segs.push({ t: ' · revenge!', c: '#ff7bd5' }); killer.brain.revenge = false; }
       if (upgrade !== undefined) segs.push({ t: ' · chose ' + S.UPGRADES[upgrade].name + ' upgrade', c: '#ffd36b' });
       else if (mine(killer)) segs.push({ t: ' · +1 upgrade point', c: '#ffd36b' });
       this.push(segs);
@@ -66,7 +67,8 @@
       const recent = f.lastHit && this.now - f.lastHitAt < RECENT;
       if (recent) {
         segs.push({ t: isP ? ' were killed by ' : ' crushed by ', c: GREY }, nameOf(f.lastHit));
-      } else if (nd && nd.thirst <= 0) segs.push({ t: ' died of thirst', c: GREY });
+      } else if (f.burning && f.burning()) segs.push({ t: isP ? ' were destroyed in the enemy base' : ' was destroyed in the enemy base', c: GREY });
+      else if (nd && nd.thirst <= 0) segs.push({ t: ' died of thirst', c: GREY });
       else if (nd && nd.hunger <= 0) segs.push({ t: ' starved', c: GREY });
       else if (nd && nd.warmth <= 0) segs.push({ t: ' froze to death', c: GREY });
       else segs.push({ t: ' died', c: GREY });
@@ -226,10 +228,13 @@
       return cx + cw + 6;
     };
     let cx = chip('SelSlot:' + p.inv.hotbar, x);
-    chip('Kills:' + p.totalKills, cx);
+    cx = chip('Kills:' + p.totalKills, cx);
+    const sel = p.inv.selected();
+    if (sel.count > 0 && sel.item.tool) cx = chip(sel.item.name + ': ' + sel.item.hint, cx);    // active tool bonus
+    ammo(p, cx);
 
     // upgrade points and (when there are points to spend) the upgrade list
-    const rowH = 17, showList = p.kills > 0;
+    const rowH = 17, showList = p.kills > 0 || S.hud.showStats;
     const hdr = w.upgradedText ? 52 : 36;
     const h = hdr + (showList ? S.UPGRADES.length * rowH + 6 : 0);
     const y = H - 76 - h, W = 214;
@@ -250,6 +255,31 @@
       }
     }
     ctx.textAlign = 'left';
+  }
+
+  // One pip per bullet: gold = ready, dark = out (the number is wall bounces left before it
+  // comes back). The thin bar underneath fills as the next shot reloads.
+  function ammo(p, x) {
+    const H = view.h, total = p.bullets.length, shown = Math.min(total, 12);
+    let out = 0;
+    for (const b of p.bullets) if (b.fire) out++;
+    const text = 'Ready ' + (total - out) + ' · Out ' + out;
+    ctx.font = 'bold 11px sans-serif';
+    const tw = Math.ceil(ctx.measureText(text).width);
+    const w = tw + shown * 15 + 22;
+    panel(x, H - 76, w, 28);
+    label(text, x + 8, H - 64, '#fff');
+    ctx.font = 'bold 9px sans-serif';
+    for (let i = 0; i < shown; i++) {
+      const b = p.bullets[i], px = x + tw + 22 + i * 15;
+      ctx.fillStyle = b.fire ? '#33405f' : '#ffb000';
+      ctx.beginPath(); ctx.arc(px, H - 64, 6, 0, TAU); ctx.fill();
+      if (b.fire) label(String(Math.max(0, Math.ceil(p.upgrades[5] - b.bounces))), px, H - 63.5, '#fff', 'center');
+    }
+    const need = 20 - p.upgrades[8], f = need > 0 ? Math.min(1, p.reload / need) : 1;
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(x + 8, H - 54, w - 16, 3);
+    ctx.fillStyle = f >= 1 ? '#8fe3a0' : '#ffd36b'; ctx.fillRect(x + 8, H - 54, (w - 16) * f, 3);
+    ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'left';
   }
 
   function hotbar(p) {
@@ -401,6 +431,7 @@
 
   S.deathLog = deathLog;
   S.hud = {
+    showStats: false,      // keeps the upgrade list open with no points to spend
     draw(w, p) {
       ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.font = 'bold 11px sans-serif';
       stats(w, p);

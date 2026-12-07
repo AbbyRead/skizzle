@@ -25,6 +25,31 @@
   ];
   S.newUpgrades = function () { return S.UPGRADES.map(u => u.base); };
 
+  // Shared by the food items. `note` writes a line to the on-screen log (same place as pick-up messages).
+  const note = (t, c) => S.deathLog.push([{ t, c: c || '#8fe3a0' }]);
+  const eat = (w, food, heal) => {
+    const p = w.player;
+    p.hunger = Math.min(p.hunger + food, 10000);
+    p.hp = Math.min(p.hp + heal, p.upgrades[1]);
+    return true;
+  };
+  // Raw Meat / Fish (explicitly requested): with a LIT campfire in reach (w.fireNear === 1, set by Campfire.use
+  // during GameScreen.use) E cooks one instead of eating it. If the only fire in reach was out (2), that same
+  // press just relights it and the food is kept, so raw food is not wasted. With no fire it is eaten raw as before.
+  const rawFood = (cookedKey, food, heal) => (w, slot) => {   // food / heal are functions, read at use time
+    if (w.fireNear === 2) { note('Campfire relit: press E again to cook', '#ffb36b'); return false; }
+    if (w.fireNear !== 1) return eat(w, food(), heal());
+    const inv = w.player.inv, cooked = S.ITEMS[cookedKey];
+    if (!inv.add(cooked, 1)) {                       // pack full: swap in place if this was the last one
+      if (slot.count !== 1) { note('Backpack full', '#ffb36b'); return false; }
+      slot.item = cooked;
+      note('Cooked ' + cooked.name.toLowerCase().replace('cooked ', ''));
+      return false;
+    }
+    note('Cooked ' + cooked.name.toLowerCase().replace('cooked ', ''));
+    return true;                                     // the caller uses up one raw unit
+  };
+
   // Icons are lists of drawing ops, drawn relative to the slot's top-left corner:
   //   ['circle', color, radius]  centered in the 32px icon area (+16, +16)
   //   ['rect', color, dx, dy, w, h]
@@ -43,12 +68,12 @@
     { key: 'berry', id: 5, name: 'Berry', icon: [['circle', 'red', 16]],
       use: w => {
         const p = w.player;
-        p.hunger = Math.min(p.hunger + 10, 10000);
+        p.hunger = Math.min(p.hunger + S.BERRY_FOOD, 10000);
         p.hp = Math.min(p.hp + 1, p.upgrades[1]);
         return true;
       } },
     { key: 'water', id: 6, name: 'Water', icon: [['circle', 'blue', 16]],
-      use: w => { const p = w.player; p.thirst = Math.min(p.thirst + 10, 10000); return true; } },
+      use: w => { const p = w.player; p.thirst = Math.min(p.thirst + S.WATER_DRINK, 10000); return true; } },
     { key: 'teleportPad', id: 7, name: 'Teleport Pad',
       icon: [['circle', 'grey', 16], ['circle', 'purple', 8]],
       use: w => w.placePad() },
@@ -63,7 +88,83 @@
     { key: 'turret', id: 13, name: 'Turret',
       icon: [['circle', 'brown', 16], ['circle', 'grey', 10]],
       use: w => { w.placeTurret(w.player.x, w.player.y); return true; } },
+    { key: 'farm', id: 14, name: 'Farm', icon: [], use: w => { w.add(new S.Farm(w.player.x, w.player.y)); return true; } },
+    { key: 'well', id: 15, name: 'Well', icon: [], use: w => { w.add(new S.Well(w.player.x, w.player.y)); return true; } },
+    // Tools: no use(), they work while selected in the hotbar (see S.toolTier). tier 1 basic, 2 gold.
+    { key: 'pickaxe',        id: 16, name: 'Pickaxe',          icon: [], tool: { kind: 'pickaxe', tier: 1 }, hint: 'Rocks: 2 loot per E' },
+    { key: 'goldPickaxe',    id: 17, name: 'Gold Pickaxe',     icon: [], tool: { kind: 'pickaxe', tier: 2 }, hint: 'Rocks: 3 loot per E' },
+    { key: 'axe',            id: 18, name: 'Axe',              icon: [], tool: { kind: 'axe', tier: 1 },     hint: 'Trees: 2 loot per E' },
+    { key: 'goldAxe',        id: 19, name: 'Gold Axe',         icon: [], tool: { kind: 'axe', tier: 2 },     hint: 'Trees: 3 loot per E' },
+    { key: 'hoe',            id: 20, name: 'Hoe',              icon: [], tool: { kind: 'hoe', tier: 1 },     hint: 'Bushes +1 berry, farms +50%' },
+    { key: 'goldHoe',        id: 21, name: 'Gold Hoe',         icon: [], tool: { kind: 'hoe', tier: 2 },     hint: 'Bushes +2 berries, farms +100%' },
+    { key: 'bucket',         id: 22, name: 'Bucket',           icon: [], tool: { kind: 'bucket', tier: 1 },  hint: 'Lakes +1 water, wells +50%' },
+    { key: 'goldBucket',     id: 23, name: 'Gold Bucket',      icon: [], tool: { kind: 'bucket', tier: 2 },  hint: 'Lakes +2 water, wells +100%' },
+    { key: 'fishingRod',     id: 24, name: 'Fishing Rod',      icon: [], tool: { kind: 'rod', tier: 1 },     hint: 'Lakes: 25% chance of a fish' },
+    { key: 'goldFishingRod', id: 25, name: 'Gold Fishing Rod', icon: [], tool: { kind: 'rod', tier: 2 },     hint: 'Lakes: 40% chance of a fish' },
+    { key: 'fish', id: 26, name: 'Fish', icon: [], hint: 'E: eat raw, or cook at a lit campfire',
+      use: rawFood('cookedFish', () => S.TOOL.fishFood, () => S.TOOL.fishHeal) },
+    { key: 'meat', id: 27, name: 'Meat', icon: [], hint: 'E: eat raw, or cook at a lit campfire',
+      use: rawFood('cookedMeat', () => S.MEAT.food, () => S.MEAT.heal) },
+    { key: 'wall', id: 28, name: 'Wall', icon: [], use: w => w.placeWall() },
+    // Hammer, chest, gold turret, boots, backpack (explicitly requested).
+    { key: 'hammer', id: 29, name: 'Hammer', icon: [], tool: { kind: 'hammer', tier: 1 }, hint: 'F repairs walls and turrets' },
+    { key: 'chest', id: 30, name: 'Chest', icon: [], hint: 'Storage box: E opens it',
+      use: w => { w.placeChest(w.player.x, w.player.y); return true; } },
+    { key: 'goldTurret', id: 31, name: 'Gold Turret', icon: [], hint: 'More hp, faster reload, longer sight',
+      use: w => { w.placeTurret(w.player.x, w.player.y, 2); return true; } },
+    { key: 'boots', id: 32, name: 'Boots', icon: [], hint: 'E to wear: a little more speed',
+      use: w => w.player.equip('boots') },
+    { key: 'backpack', id: 33, name: 'Backpack', icon: [], hint: 'E to wear: more inventory slots',
+      use: w => w.player.equip('pack') },
+    // Spike trap, landmine, gate (explicitly requested; numbers in core.js: S.SPIKE, S.MINE, S.GATE).
+    { key: 'spikeTrap', id: 34, name: 'Spike Trap', icon: [], hint: 'Hurts enemies rolling over it',
+      use: w => w.placeTrap('spike') },
+    { key: 'landmine', id: 35, name: 'Landmine', icon: [], hint: 'Big blast when enemies near',
+      use: w => w.placeTrap('mine') },
+    { key: 'gate', id: 36, name: 'Gate', icon: [], hint: 'Your team walks through',
+      use: w => w.placeWall(true) },
+    // Wood wall, gold wall, decoy, bed (explicitly requested; numbers in core.js: S.WOOD_WALL, S.GOLD_WALL, S.DECOY).
+    { key: 'woodWall', id: 37, name: 'Wood Wall', icon: [], hint: 'Cheap wall, little hp',
+      use: w => w.placeWall('wood') },
+    { key: 'goldWall', id: 38, name: 'Gold Wall', icon: [], hint: 'Same shape, much more hp',
+      use: w => w.placeWall('gold') },
+    { key: 'decoy', id: 39, name: 'Decoy', icon: [], hint: 'Bots shoot it. It never shoots back',
+      use: w => w.placeDecoy(w.player.x, w.player.y) },
+    { key: 'bed', id: 40, name: 'Bed', icon: [], hint: 'E at night: sleep until morning',
+      use: w => w.placeBed() },
+    // Food and survival (explicitly requested; numbers in core.js: S.COOK, S.JERKY, S.BANDAGE, S.TORCH).
+    { key: 'cookedMeat', id: 41, name: 'Cooked Meat', icon: [], hint: 'E: much more hunger and hp',
+      use: w => eat(w, S.COOK.meat.food, S.COOK.meat.heal) },
+    { key: 'cookedFish', id: 42, name: 'Cooked Fish', icon: [], hint: 'E: much more hunger and hp',
+      use: w => eat(w, S.COOK.fish.food, S.COOK.fish.heal) },
+    { key: 'jerky', id: 43, name: 'Jerky', icon: [], hint: 'E: eat. Needs no fire',
+      use: w => eat(w, S.JERKY.food, S.JERKY.heal) },
+    { key: 'bandage', id: 44, name: 'Bandage', icon: [], hint: 'E: heal ' + S.BANDAGE.heal + ' hp at once',
+      use: w => {
+        const p = w.player;
+        if (p.hp >= p.upgrades[1]) { note('Already at full health', '#ffb36b'); return false; }
+        p.hp = Math.min(p.hp + S.BANDAGE.heal, p.upgrades[1]);
+        return true;
+      } },
+    // Tool kind 'torch': no use(), it works while selected in the hotbar (see Player.update and S.drawTorchLight).
+    { key: 'torch', id: 45, name: 'Torch', icon: [], tool: { kind: 'torch', tier: 1 }, hint: 'Night: warmer, lights nearby' },
   ];
+
+  // Wandering animals (explicitly requested). To add an animal: add a row here, a count in S.CRITTERS
+  // (core.js) and a painter in sprites.js (`critters`). hp is in bullet-damage units (base bullet = 3),
+  // speed is px per tick (bots walk at most 3, the player 6), walk/idle are [min, max] ticks, size
+  // scales the hit marker only, drop is [item key, count], points = upgrade points awarded for a kill.
+  S.SPECIES = {
+    cow:     { name: 'Cow',     hp: 30, speed: 1.0, walk: [80, 260], idle: [100, 320], drop: ['meat', 3], points: 1 },
+    pig:     { name: 'Pig',     hp: 20, speed: 1.3, walk: [60, 200], idle: [80, 240],  drop: ['meat', 2], points: 1 },
+    chicken: { name: 'Chicken', hp: 6,  speed: 1.8, walk: [30, 120], idle: [40, 160],  drop: ['meat', 1], points: 1 },
+  };
+
+  // Tier (0 none, 1 basic, 2 gold) of the tool of this kind in the selected hotbar slot.
+  S.toolTier = function (w, kind) {
+    const slot = w.player.inv.selected(), t = slot.count > 0 && slot.item.tool;
+    return t && t.kind === kind ? t.tier : 0;
+  };
 
   S.ITEMS = {};        // by key:  S.ITEMS.wood
   S.ITEM_BY_ID = new Map();
@@ -77,6 +178,40 @@
     { product: [I.campfire, 1],    ing: [[I.coal, 10], [I.stone, 10], [I.wood, 20], [I.stick, 40]] },
     { product: [I.teleportPad, 1], ing: [[I.stone, 10], [I.wood, 30]] },
     { product: [I.turret, 1],      ing: [[I.stone, 50], [I.wood, 100]] },
+    { product: [I.farm, 1],        ing: [[I.wood, 40], [I.berry, 20]] },
+    { product: [I.well, 1],        ing: [[I.stone, 60], [I.wood, 20]] },
+    // Tools (explicitly requested). Gold versions need gold nuggets (a 1% rock drop).
+    { product: [I.pickaxe, 1],        ing: [[I.stick, 20], [I.stone, 15]] },
+    { product: [I.axe, 1],            ing: [[I.stick, 20], [I.wood, 15], [I.stone, 10]] },
+    { product: [I.hoe, 1],            ing: [[I.stick, 10], [I.wood, 10], [I.stone, 5]] },
+    { product: [I.bucket, 1],         ing: [[I.wood, 15], [I.coal, 5]] },
+    { product: [I.fishingRod, 1],     ing: [[I.stick, 20], [I.leaf, 10], [I.salt, 5]] },
+    { product: [I.goldPickaxe, 1],    ing: [[I.gold, 3], [I.stone, 40], [I.wood, 20]] },
+    { product: [I.goldAxe, 1],        ing: [[I.gold, 3], [I.stone, 40], [I.wood, 20]] },
+    { product: [I.goldHoe, 1],        ing: [[I.gold, 3], [I.wood, 20], [I.stick, 20]] },
+    { product: [I.goldBucket, 1],     ing: [[I.gold, 3], [I.wood, 30], [I.coal, 10]] },
+    { product: [I.goldFishingRod, 1], ing: [[I.gold, 3], [I.stick, 30], [I.leaf, 20], [I.salt, 10]] },
+    // Walls (explicitly requested).
+    { product: [I.wall, 1],           ing: [[I.stone, 20], [I.wood, 10]] },
+    // Hammer, chest, gold turret, boots, backpack (explicitly requested).
+    { product: [I.hammer, 1],         ing: [[I.stick, 20], [I.stone, 10]] },
+    { product: [I.chest, 1],          ing: [[I.wood, 40], [I.stick, 10]] },
+    { product: [I.goldTurret, 1],     ing: [[I.gold, 3], [I.stone, 50], [I.wood, 100]] },
+    { product: [I.boots, 1],          ing: [[I.leaf, 30], [I.wood, 10], [I.coal, 5]] },
+    { product: [I.backpack, 1],       ing: [[I.leaf, 50], [I.stick, 30], [I.salt, 5]] },
+    // Spike trap (wood + stone), landmine (coal + salt = gunpowder), gate (explicitly requested).
+    { product: [I.spikeTrap, 1],      ing: [[I.wood, 20], [I.stone, 20]] },
+    { product: [I.landmine, 1],       ing: [[I.coal, 10], [I.salt, 10]] },
+    { product: [I.gate, 1],           ing: [[I.stone, 20], [I.wood, 20]] },
+    // Wood wall, gold wall, decoy, bed (explicitly requested).
+    { product: [I.woodWall, 1],       ing: [[I.wood, 15]] },
+    { product: [I.goldWall, 1],       ing: [[I.gold, 2], [I.stone, 20], [I.wood, 10]] },
+    { product: [I.decoy, 1],          ing: [[I.wood, 30], [I.stick, 30], [I.leaf, 10]] },
+    { product: [I.bed, 1],            ing: [[I.wood, 20], [I.stick, 10], [I.leaf, 15]] },
+    // Food and survival (explicitly requested). Cooking has no recipe: E on raw food beside a lit campfire.
+    { product: [I.jerky, 2],          ing: [[I.meat, 1], [I.salt, 1]] },
+    { product: [I.bandage, 1],        ing: [[I.leaf, 5], [I.stick, 5]] },
+    { product: [I.torch, 1],          ing: [[I.stick, 5], [I.coal, 2]] },
   ];
 
   // Loot tables, in percent.
@@ -92,6 +227,8 @@
     { id: 'left',       label: 'Move Left',      def: 'a' },
     { id: 'right',      label: 'Move Right',     def: 'd' },
     { id: 'use',        label: 'Use / Interact', def: 'e' },
+    { id: 'pickup',     label: 'Pick Up Building', def: 'f' },
+    { id: 'stats',      label: 'Show / Hide Stats', def: 'c' },
     { id: 'inventory',  label: 'Inventory',      def: 'q' },
     { id: 'autofire',   label: 'Toggle Auto Fire', def: 'tab' },
     { id: 'craft',      label: 'Crafting',       def: 'enter' },

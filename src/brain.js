@@ -22,6 +22,9 @@
   const ROAM_PULL = 40;                 // how many cells of walking a never-visited cell is worth
   const ROAM_HORIZON = 15000;           // ticks (5 min) until a cell counts as fully "stale"
   const FIELD_CAP = 2600;               // path fields kept in memory (about 35 KB each)
+  const GRUDGE_TICKS = 18000;           // a bot remembers who killed it for 6 minutes (bots walk ~0.26 cells/s)
+  const HUNT_CELLS = 250;               // it only goes hunting if the killer is within this many cells of walking
+  const MAX_AVENGERS = 5;               // most bots that will hunt the same killer at once
   const HALF = 11;                      // body half-size used for wall checks (keeps the sprite inside)
 
   const ROAM = 0, IDLE = 1, GATHER = 2, ENGAGE = 3, CHASE = 4, FLEE = 5, NEED = 6;
@@ -56,12 +59,22 @@
       build: [1.0, 1.0, 1.3, 1.0, 0, 0.5, 1.0, 0.8, 1.0, 1.0] },
   ];
 
+  // What a bot tries instead after its current style gets it killed.
+  const SWITCH = {
+    rammer: ['runner', '', 'camper', ''],
+    camper: ['rammer', '', 'runner', ''],
+    runner: ['camper', '', 'coward', ''],
+    coward: ['runner', ''],
+    '': ['camper', 'runner', 'coward', 'rammer'],
+  };
+
   // ---------- Navigation ----------
   // Cell-level pathing. BFS distance fields are computed per goal cell on demand and cached
   // (the map never changes), so following a path is just "step to the neighbour with a lower
   // number". Cell ids use the same layout as GameMap.cells: id = cx * h + cy.
   class Nav {
-    constructor(map) {
+    // `avoid` is a block id this nav treats as a wall (the enemy base), so bots never plan a route into it.
+    constructor(map, avoid) {
       this.map = map;
       this.w = map.w;
       this.h = map.h;
@@ -71,7 +84,7 @@
       this.caves = [];                      // ids of cave cells
       for (let id = 0; id < n; id++) {
         const blk = S.BLOCKS[map.cells[id]];
-        if (!blk.solid) { this.ok[id] = blk.cave ? 2 : 1; this.walk.push(id); if (blk.cave) this.caves.push(id); }
+        if (!blk.solid && map.cells[id] !== avoid) { this.ok[id] = blk.cave ? 2 : 1; this.walk.push(id); if (blk.cave) this.caves.push(id); }
       }
       // base cells per team (block 4 = blue base, 3 = red base): warm shelter for cold bots
       this.homes = { blue: [], red: [] };
@@ -171,9 +184,11 @@
     }
   }
 
-  S.getNav = function (world) {
-    if (!S._nav || S._nav.map !== world.map) S._nav = new Nav(world.map);
-    return S._nav;
+  // One Nav per team: each keeps out of the enemy base (bullets vanish there and tanks burn).
+  S.getNav = function (world, team) {
+    if (!S._navs || S._navs.map !== world.map) S._navs = { map: world.map };
+    const key = team ? team.name : 'all';
+    return S._navs[key] || (S._navs[key] = new Nav(world.map, team ? team.enemy.homeBlock : 0));
   };
 
   // ---------- Brain ----------
@@ -197,7 +212,8 @@
       const b = this.bot;
       this.world = w;
       this.map = w.map;
-      const nav = this.nav = S.getNav(w);
+      this.pass = b.team === w.blue;       // the player's team walks (and sees) through gates; red bots do not
+      const nav = this.nav = S.getNav(w, b.team);
       this.visit = new Int32Array(nav.w * nav.h);
       this.tv = teamVisit[b.team.name] || (teamVisit[b.team.name] = new Int32Array(nav.w * nav.h));
       this.sepX = 0; this.sepY = 0;
@@ -208,12 +224,22 @@
       let pick = r(), arch = ARCHETYPES[ARCHETYPES.length - 1];
       for (const a of ARCHETYPES) { if (pick < a.p) { arch = a; break; } pick -= a.p; }
       this.arch = arch;
+      // Play style, on top of the personality: 1 in 10 rams, 2 camp, 2 run, 1 is a coward, 4 fight normally.
+      const k = (b.num + (b.team.name === 'red' ? 0 : 5)) % 10;
+      const style0 = k === 0 ? 'rammer' : k <= 2 ? 'camper' : k <= 4 ? 'runner' : k === 5 ? 'coward' : '';
       this.aggr = between(r, arch.aggr);
       this.range = between(r, arch.range);          // distance it likes to fight from
       this.fleeAt = between(r, arch.flee);          // hp fraction where it backs off
       this.curious = between(r, arch.curious);      // how often it goes gathering
       this.skill = between(r, arch.skill);
       this.build = arch.build;
+      this.baseRange = this.range; this.baseFlee = this.fleeAt;
+      // Grudges: the bot that killed us is remembered (kept across respawns, never saved). Bold bots
+      // hold one; campers only shoot the killer on sight, the rest also go looking for it.
+      this.deaths = 0;
+      this.setStyle(style0);
+      this.grudge = null; this.grudgeUntil = 0; this.huntAt = 0; this.hunting = false; this.revenge = false;
+      this.openAt = 0; this.openV = false; this.pounceUntil = 0;
       const sk = this.skill;
       this.sigma = lerp(0.030, 0.007, sk);          // aim error, radians
       this.react = Math.round(lerp(32, 10, sk));    // ticks before it opens fire on a new target
@@ -251,13 +277,39 @@
       this.fireCd = 0; this.strafe = 1; this.strafeT = 0;
       this.dodgeT = 0; this.dodgeCd = 0; this.dodgeX = 0; this.dodgeY = 0; this.ramTarget = null;
       this.dx = 0; this.dy = 0;                     // desired velocity this tick
+      this.boost = 1; this.windup = 0; this.backoff = 0; this.touch = 0;
+      this.hunting = false; this.pounceUntil = 0;
       this.stuckAt = 0; this.stuckX = 0; this.stuckY = 0; this.stuckN = 0; this.nudgeT = 0; this.nudgeX = 0; this.nudgeY = 0;
       this.near = [];
       this.nres = null; this.nkind = ''; this.gres = null; this.needCd = 0;   // what it is fetching / gathering
     }
 
+    // Set the play style and everything derived from it (cowards fight from far and flee early;
+    // cowards hold no grudge; campers hold one but never go hunting).
+    setStyle(st) {
+      this.style = st;
+      const cow = st === 'coward';
+      this.range = cow ? Math.max(this.baseRange, 380) : this.baseRange;
+      this.fleeAt = cow ? Math.max(this.baseFlee, 0.35) : this.baseFlee;
+      this.holds = this.aggr >= 0.4 && !cow;
+      this.hunts = this.holds && st !== 'camper';
+      if (!this.holds) this.grudge = null;
+    }
+
+    // Dying teaches a bot something: about 4 deaths in 10 it drops the style that just failed for
+    // another one. Worked out from (number, death count), so no random calls and nothing saved.
+    adapt() {
+      const n = ++this.deaths, b = this.bot;
+      const h = (Math.imul(b.num * 31 + n * 17 + (b.team.name === 'red' ? 7 : 3), 2654435761) >>> 0) / 4294967296;
+      if (h >= 0.4) return;
+      const opts = SWITCH[this.style];
+      this.setStyle(opts[Math.floor(h / 0.4 * opts.length) % opts.length]);
+      this.switchedAt = this.t;
+    }
+
     respawn() {
       if (!this.ready) return;
+      this.adapt();
       this.resetMind();
       this.vx = 0; this.vy = 0;
       this.cell = this.nav.cellOf(this.bot.x + 5, this.bot.y + 5);
@@ -274,6 +326,59 @@
         this.alertX = shooter.x;
         this.alertY = shooter.y;
       }
+    }
+
+    // This bot was just killed by `k` (called before it respawns).
+    noteKiller(k) {
+      if (!this.ready || !this.holds || !k || k === this.bot) return;
+      if (!(k instanceof S.Bot || k instanceof S.Player)) return;
+      let n = 0;                                   // not everyone piles onto the same killer
+      const m = this.bot.team.members;
+      for (let i = 0; i < m.length; i++) if (m[i].brain && m[i].brain.grudge === k) n++;
+      if (n >= MAX_AVENGERS) return;
+      this.grudge = k;
+      this.grudgeUntil = this.t + GRUDGE_TICKS;
+      this.huntAt = 0;
+    }
+
+    // This bot just killed `victim`: if it was the one it held a grudge against, that settles it.
+    settled(victim) {
+      this.revenge = this.grudge === victim;
+      if (this.revenge) { this.grudge = null; this.hunting = false; }
+    }
+
+    // Peaceful bots with a grudge walk toward whoever killed them (re-aimed every 2 s).
+    hunt() {
+      const g = this.grudge, t = this.t, st = this.state;
+      if (g.gone || t > this.grudgeUntil) { this.grudge = null; this.hunting = false; return; }
+      if (!this.hunts) return;
+      if (!(st === ROAM || st === IDLE || st === GATHER || (st === CHASE && this.hunting))) return;
+      if (t < this.huntAt) return;
+      this.huntAt = t + 100;
+      const cell = this.nav.cellOf(g.x + 5, g.y + 5), d = this.nav.field(this.cell)[cell];
+      if (d < 0 || d > HUNT_CELLS) { this.hunting = false; return; }   // lost the trail
+      this.goal = cell; this.gx = g.x + 5; this.gy = g.y + 5;
+      this.chaseEnd = t + 200;
+      this.hunting = true;
+      if (st !== CHASE) this.setState(CHASE);
+    }
+
+    // A coward only fights when it has an opening: the target is hurt, or a teammate is already
+    // shooting at it, or it is busy shooting somebody else. Re-checked every 8 ticks.
+    opening(tg) {
+      const t = this.t;
+      if (t < this.openAt) return this.openV;
+      this.openAt = t + 8;
+      let v = tg.hp < tg.upgrades[1] * 0.5;
+      if (!v && tg.brain && tg.brain.state === ENGAGE && tg.brain.target && tg.brain.target !== this.bot) v = true;
+      if (!v) {
+        const out = this.bot.team.grid.query(tg.x - 500, tg.y - 500, tg.x + 500, tg.y + 500, friendScratch);
+        for (let i = 0; i < out.length; i++) {
+          const f = out[i];
+          if (f !== this.bot && f.brain && f.brain.target === tg && f.brain.state === ENGAGE && f.brain.los) { v = true; break; }
+        }
+      }
+      return this.openV = v;
     }
 
     // ----- upgrades -----
@@ -298,16 +403,18 @@
     // ----- helpers -----
     free(x, y) {                          // can the body stand here?
       const m = this.map, cx = x + 5, cy = y + 5;
-      return !(m.solidAt(cx - HALF, cy - HALF) || m.solidAt(cx + HALF, cy - HALF) ||
-               m.solidAt(cx - HALF, cy + HALF) || m.solidAt(cx + HALF, cy + HALF));
+      const pass = this.pass;                // blue bots walk through gates
+      return !(m.solidAt(cx - HALF, cy - HALF, pass) || m.solidAt(cx + HALF, cy - HALF, pass) ||
+               m.solidAt(cx - HALF, cy + HALF, pass) || m.solidAt(cx + HALF, cy + HALF, pass));
     }
     clear(ax, ay, bx, by) {               // straight line free of walls?
       const dx = bx - ax, dy = by - ay;
       const n = Math.ceil(Math.sqrt(dx * dx + dy * dy) / 90);
       const m = this.map;
       for (let i = 1; i < n; i++) {
-        if (m.solidAt(ax + dx * i / n, ay + dy * i / n)) return false;
+        if (m.solidAt(ax + dx * i / n, ay + dy * i / n, this.pass)) return false;
       }
+      if (m.wallCount && m.wallSeg(ax, ay, bx, by, this.pass)) return false;       // placed walls block sight too
       return true;
     }
     setState(s) { this.state = s; this.stateAt = this.t; }
@@ -444,7 +551,7 @@
         const d = Math.sqrt(dx * dx + dy * dy);
         const los = this.clear(b.x + 3, b.y + 3, e.x, e.y);
         if (los && d < 500) foes++;
-        const score = d - (los ? 200 : 0) - (e.hp < 40 ? 60 : 0) - (e === this.target ? 150 : 0);
+        const score = d - (los ? 200 : 0) - (e.hp < 40 ? 60 : 0) - (e === this.target ? 150 : 0) - (e === this.grudge ? 300 : 0) - (e.decoy ? S.DECOY.pull : 0);
         if (score < bestScore) { bestScore = score; best = e; bestLos = los; }
       }
       this.foes = foes;
@@ -479,11 +586,16 @@
       if (this.target && this.target.gone) { this.target = null; this.los = false; }
       this.dx = 0; this.dy = 0;
       this.ramTarget = null;
+      this.boost = 1;
       this.decide(w);
       if (S.BOT_NEEDS && ((this.t + b.num) & 15) === 0) this.needsCheck(w);
       this.act(w);
+      // a camper holds its spot for 24 of every 30 s, unless fleeing or fetching food / water
+      const sit = this.style === 'camper' && (this.state === ROAM || this.state === IDLE || this.state === GATHER) &&
+        (this.t + b.num * 97) % 1500 > 300;
+      if (sit) { this.dx = 0; this.dy = 0; }
       this.avoid();
-      this.separate();
+      if (!sit) this.separate();
       this.dodge();
       this.unstick();
       this.applyMove();
@@ -492,12 +604,13 @@
     decide(w) {
       const b = this.bot, t = this.t, tg = this.target;
       const hpf = b.hp / b.upgrades[1];
+      if (this.grudge) this.hunt();
 
       // hit by something we can't see: turn on it or get away, once per hit
       if (this.alertAt >= 0) {
         this.alertAt = -1;
         if (!tg && this.state !== FLEE) {
-          if (hpf < this.fleeAt + 0.1) this.startFlee(this.alertX, this.alertY);
+          if (hpf < this.fleeAt + 0.1 || this.style === 'coward') this.startFlee(this.alertX, this.alertY);
           else if (Math.random() < this.aggr / (1 + 0.6 * this.friendsFighting())) {   // not everyone piles in
             this.goal = this.nav.cellOf(this.alertX, this.alertY);
             this.gx = this.alertX; this.gy = this.alertY;
@@ -508,19 +621,34 @@
       }
 
       const seen = tg && this.los;              // only a clear line counts as an engagement
+      // rammers and campers commit to any fight they see
+      if (seen && (this.style === 'rammer' || this.style === 'camper')) {
+        if (this.state !== ENGAGE) { this.setState(ENGAGE); this.windup = 35; }
+        return;
+      }
+      if (seen && this.style === 'coward') {
+        if (hpf >= this.fleeAt && this.opening(tg)) {            // an opening: jump in for a while
+          if (this.state !== ENGAGE) this.setState(ENGAGE);
+          this.pounceUntil = t + 200;
+        } else if (this.state === ENGAGE && t < this.pounceUntil && hpf >= this.fleeAt) {
+          // keep shooting until the pounce runs out
+        } else if (this.state !== FLEE && t > this.noFlee) this.startFlee(tg.x, tg.y);
+        return;
+      }
       if (seen) {
         const crowded = this.foes > this.maxFoes && t > this.noFlee;     // too many of them: nobody fights a mob
+        const vend = tg === this.grudge, fa = this.fleeAt * (vend ? 0.4 : 1);   // revenge makes it braver
         if (this.state === ENGAGE) {
-          if ((hpf < this.fleeAt && t > this.noFlee) || crowded) this.startFlee(tg.x, tg.y);
+          if ((hpf < fa && t > this.noFlee) || crowded) this.startFlee(tg.x, tg.y);
         } else if (this.state !== FLEE) {
-          if (!crowded && !(hpf < this.fleeAt) && this.wantsFight(hpf)) this.setState(ENGAGE);
+          if (!crowded && !(hpf < fa) && (vend || this.wantsFight(hpf))) this.setState(ENGAGE);
           else this.startFlee(tg.x, tg.y);
-        } else if (t > this.noFlee && !crowded && hpf >= this.fleeAt + 0.25 && t - this.stateAt > 90 && this.wantsFight(hpf)) {
+        } else if (t > this.noFlee && !crowded && hpf >= fa + 0.25 && t - this.stateAt > 90 && (vend || this.wantsFight(hpf))) {
           this.setState(ENGAGE);               // patched up enough, fight again
         }
       } else if (this.state === ENGAGE) {
         // lost the line: maybe go after it for a bit, otherwise carry on
-        if (t - this.seenAt < 200 && Math.random() < 0.1 + this.aggr * 0.4 && hpf >= this.fleeAt) {
+        if (this.style !== 'coward' && t - this.seenAt < 200 && (Math.random() < 0.1 + this.aggr * 0.4 || tg === this.grudge) && hpf >= this.fleeAt) {
           this.goal = this.nav.cellOf(this.lsx, this.lsy);
           this.gx = this.lsx; this.gy = this.lsy;
           this.chaseEnd = t + 120;
@@ -748,6 +876,25 @@
 
       if (!this.los) return;                    // lost the line: decide() sends it after the target or lets it go
 
+      if (this.style === 'camper') return;      // stands its ground and shoots
+      if (this.style === 'rammer') {
+        if (this.windup > 0) { this.windup--; return; }               // warning before the charge
+        if (this.backoff > 0) { this.backoff--; this.goDir(-ux, -uy); return; }
+        this.ramTarget = tg; this.boost = 1.8; this.goDir(ux, uy);
+        // hit and bounce off, so one charge hurts but doesn't kill
+        if (d < 20 && ++this.touch >= 2) { this.touch = 0; this.backoff = 50; }
+        return;
+      }
+      if (this.style === 'runner') {
+        if (this.t - this.stateAt > 200) { this.startFlee(tg.x, tg.y); return; }   // a few shots, then gone
+        this.boost = 1.7;
+        const mx = -uy * this.strafe + ux * (d > this.range ? 0.5 : -0.3), my = ux * this.strafe + uy * (d > this.range ? 0.5 : -0.3);
+        const l = Math.sqrt(mx * mx + my * my) || 1;
+        if (!this.free(b.x + mx / l * u[0] * 6, b.y + my / l * u[0] * 6)) this.strafe = -this.strafe;
+        this.goDir(mx / l, my / l);
+        return;
+      }
+
       // Finish off something nearly dead by ramming it (body damage is the big hitter here),
       // but only if we'd walk away healthy: ~7 ticks of contact is all it should take.
       const dmgOut = Math.max(0, u[9] - tg.upgrades[7]);
@@ -757,7 +904,7 @@
 
       if (--this.strafeT <= 0) {
         this.strafe = Math.random() < 0.5 ? 1 : -1;
-        this.strafeT = 12 + Math.random() * 40;
+        this.strafeT = (12 + Math.random() * 40) * S.BOT_STRAFE_HOLD;
       }
       const R = this.range;
       let mx, my;
@@ -769,7 +916,7 @@
       const l = Math.sqrt(mx * mx + my * my) || 1;
       if (!this.free(b.x + mx / l * look, b.y + my / l * look)) {
         this.strafe = -this.strafe;
-        this.strafeT = 12 + Math.random() * 30;
+        this.strafeT = (12 + Math.random() * 30) * S.BOT_STRAFE_HOLD;
         mx = -uy * this.strafe; my = ux * this.strafe;
       }
       this.goDir(mx / l, my / l);
@@ -897,7 +1044,7 @@
 
     applyMove() {
       // S.BOT_SPEED slows every bot walk (roam, chase, flee, strafe, dodge) the same way.
-      const b = this.bot, u = b.upgrades, k = S.BOT_SPEED, sp = u[0] * k;
+      const b = this.bot, u = b.upgrades, k = S.BOT_SPEED * this.boost, sp = u[0] * k;
       this.vx += (this.dx * k - this.vx) * 0.45;
       this.vy += (this.dy * k - this.vy) * 0.45;
       const v = Math.sqrt(this.vx * this.vx + this.vy * this.vy);
@@ -907,9 +1054,9 @@
       // already overlapping a wall margin (e.g. after a teleport)? then only the point test applies
       const inside = this.free(x, y);
       const nx = x + this.vx;
-      if (inside ? this.free(nx, y) : !this.map.solidAt(nx, y)) x = nx; else this.vx = 0;
+      if (inside ? this.free(nx, y) : !this.map.solidAt(nx, y, this.pass)) x = nx; else this.vx = 0;
       const ny = y + this.vy;
-      if (inside ? this.free(x, ny) : !this.map.solidAt(x, ny)) y = ny; else this.vy = 0;
+      if (inside ? this.free(x, ny) : !this.map.solidAt(x, ny, this.pass)) y = ny; else this.vy = 0;
       if (x !== b.x || y !== b.y) b.setPos(x, y);
     }
 
@@ -935,7 +1082,7 @@
         this.face = S.sprites.turn(this.face, want, this.turn);
         let diff = want - this.face;
         diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-        if (this.los && this.fireCd <= 0 && dist <= MAX_SHOT && Math.abs(diff) < 0.12 &&
+        if (this.los && this.style !== 'rammer' && this.fireCd <= 0 && dist <= MAX_SHOT && Math.abs(diff) < 0.12 &&
             this.t - this.acq >= this.react && b.reload >= 20 - b.upgrades[8] &&
             this.clear(bx, by, tg.x, tg.y)) {
           const bullet = b.firstFreeBullet();
@@ -963,4 +1110,11 @@
 
   S.BotBrain = BotBrain;
   S.BOT_STATE_NAMES = STATE_NAMES;
+
+  // A fighter died. Call BEFORE victim.die(): the victim remembers its killer, and a killer that
+  // was holding a grudge against the victim gets its revenge (the death log shows it).
+  S.noteDeath = function (victim, killer) {
+    if (victim.brain) victim.brain.noteKiller(killer);
+    if (killer && killer.brain) killer.brain.settled(victim);
+  };
 })(Skizzle);

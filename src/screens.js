@@ -86,7 +86,8 @@
         const shade = ((fx * 73856093) ^ (fy * 19349663)) & 3;
         if (shade) { g.color(b.solid ? 'rgba(255,255,255,' + 0.04 * shade + ')' : 'rgba(0,0,0,' + 0.04 * shade + ')'); g.rect(sx, sy, BL, BL); }
       }
-    for (const e of w.entities) e.draw(g, view);
+    for (const e of w.entities) if (e.flat) e.draw(g, view);       // traps lie on the ground, under the tanks
+    for (const e of w.entities) if (!e.flat) e.draw(g, view);
     g.color('black');
     for (let x = x0; x <= x1; x++)
       for (let y = y0; y <= y1; y++)
@@ -136,8 +137,9 @@
         cx, scale, logoTop,
         buttons: [
           mk(0, 'Play', () => Screens.set(S.screens.game)),
-          mk(1, 'Controls', () => Screens.push(S.screens.controls)),
-          mk(2, 'Reset Save', () => Screens.push(S.screens.reset)),
+          mk(1, 'Tutorial', () => Screens.push(S.screens.tutorial)),
+          mk(2, 'Controls', () => Screens.push(S.screens.controls)),
+          mk(3, 'Reset Save', () => Screens.push(S.screens.reset)),
         ],
       };
     }
@@ -310,23 +312,85 @@
   }
 
   // ---------- Reset confirm ----------
+  // Opened from the title screen. Shows what is in the save, what a wipe erases and what it keeps.
+  // "Keep my save" is the default (Esc / Enter); only the red button wipes.
   class ResetScreen extends Screen {
-    buttons() {
-      const cx = view.w / 2, cy = view.h / 2;
-      return [
-        btn(cx, cy, 80, 20, 'Yes', () => { S.Save.clear(); location.reload(); }),
-        btn(cx, cy + 30, 80, 20, 'No', () => Screens.pop()),
-      ];
+    enter() { this.info = S.Save.peek(); }
+
+    layout() {
+      const has = !!this.info;
+      const pw = Math.min(480, view.w - 40), ph = has ? 350 : 190;
+      const px = Math.round((view.w - pw) / 2), py = Math.max(20, Math.round((view.h - ph) / 2));
+      const bh = 40, gap = 12, by = py + ph - 44 - bh, inner = pw - 40;
+      const keep = { x: px + 20, y: by, w: has ? Math.floor((inner - gap) / 2) : inner, h: bh, label: has ? 'Keep my save' : 'Back', act: () => Screens.pop() };
+      const buttons = [keep];
+      if (has) buttons.push({ x: keep.x + keep.w + gap, y: by, w: inner - keep.w - gap, h: bh, label: 'Wipe save', danger: true, act: () => { S.Save.clear(); location.reload(); } });
+      return { has, px, py, pw, ph, by, bh, buttons, cx: px + pw / 2 };
     }
+
     draw(g) {
-      g.color(BG);
+      const ctx = g.ctx, L = this.layout();
+      S.screens.title.draw(g);                          // the title (map and logo) behind the dialog
+      g.color('rgba(8,14,30,0.82)');
       g.rect(0, 0, view.w, view.h);
-      drawButtons(this.buttons());
-      g.color('black');
-      g.text('Skizzle', view.w / 2, view.h / 2 - 20);
-      g.text('Wipe the saved game?', view.w / 2, view.h / 2 - 5);
+
+      const RED = 'rgb(255,120,110)', GREEN = 'rgb(90,230,90)';
+      g.color(L.has ? 'rgba(255,110,100,0.8)' : 'rgba(255,255,255,0.3)');
+      g.rect(L.px - 2, L.py - 2, L.pw + 4, L.ph + 4);
+      g.color('rgb(14,20,38)');
+      g.rect(L.px, L.py, L.pw, L.ph);
+
+      ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
+      ctx.font = 'bold 26px monospace';
+      g.color(L.has ? RED : 'rgb(215,225,240)');
+      g.text(L.has ? 'Reset Save?' : 'No Saved Game', L.cx, L.py + 38);
+
+      ctx.font = '13px monospace';
+      g.color('rgb(200,215,230)');
+      if (!L.has) {
+        g.text('There is nothing to erase yet.', L.cx, L.py + 78);
+        g.text('Your progress is saved when you quit to the title.', L.cx, L.py + 98);
+      } else {
+        g.text('This permanently erases your saved game.', L.cx, L.py + 68);
+        const i = this.info, pl = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+        g.color('rgb(255,211,107)');
+        g.text(pl(i.kills, 'kill') + '  ·  ' + pl(i.placed, 'placed building') + '  ·  ' + pl(i.items, 'item'), L.cx, L.py + 92);
+
+        g.color('rgba(255,255,255,0.18)');
+        g.rect(L.px + 20, L.py + 108, L.pw - 40, 1);
+
+        ctx.textAlign = 'left';
+        const row = (n, color, text, head) => {
+          const y = L.py + 128 + n * 20;
+          if (head) { ctx.font = 'bold 12px monospace'; g.color(color); g.text(text, L.px + 24, y); return; }
+          ctx.font = '13px monospace';
+          g.color(color); g.rect(L.px + 28, y - 3, 6, 6);
+          g.color('rgb(215,225,240)'); g.text(text, L.px + 44, y);
+        };
+        row(0, RED, 'ERASES', true);
+        ['Inventory and gear', 'Upgrades and kills', 'Placed buildings', 'Bot upgrades'].forEach((t, n) => row(1 + n, RED, t));
+        row(5, GREEN, 'KEEPS', true);
+        row(6, GREEN, 'Your controls (key bindings)');
+      }
+
+      ctx.textAlign = 'center'; ctx.font = '16px monospace';
+      for (const b of L.buttons) {
+        const hot = Input.mouseOver(b.x, b.y, b.w, b.h);
+        const edge = b.danger ? (hot ? RED : 'rgba(255,110,100,0.55)') : (hot ? GREEN : 'rgba(255,255,255,0.35)');
+        g.color(edge); g.rect(b.x - 2, b.y - 2, b.w + 4, b.h + 4);
+        g.color(hot ? (b.danger ? 'rgb(80,24,24)' : 'rgb(20,60,30)') : 'rgb(20,28,48)'); g.rect(b.x, b.y, b.w, b.h);
+        g.color(hot ? (b.danger ? 'rgb(255,225,220)' : 'rgb(235,255,235)') : 'rgb(215,225,240)');
+        g.text(b.label, b.x + b.w / 2, b.y + b.h / 2);
+      }
+
+      ctx.font = '11px monospace';
+      g.color('rgba(200,215,230,0.7)');
+      g.text(L.has ? 'Esc keeps your save' : 'Esc to go back', L.cx, L.by + L.bh + 18);
+      ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.font = '10px sans-serif';
     }
-    onClick(x, y) { clickButtons(this.buttons(), x, y); }
+
+    onKey(key, repeat) { if (!repeat && (key === 'escape' || key === 'enter')) Screens.pop(); }
+    onClick(x, y) { clickButtons(this.layout().buttons, x, y); }
   }
 
   // ---------- Pause ----------
@@ -384,13 +448,13 @@
   // ---------- Inventory + Crafting ----------
   // One screen: the 36-slot backpack on one side (click two slots to swap), recipes on the other.
   // The first row is the hotbar. Wide windows put them side by side, narrow ones stack them.
-  const SLOT = 40, SGAP = 4, COLS = 10, ROWS = Math.ceil(S.INV_SIZE / COLS);
+  const SLOT = 40, SGAP = 4, COLS = 10;
   const GRID_W = COLS * SLOT + (COLS - 1) * SGAP;
   const HOT_GAP = 26;                       // extra space under the hotbar row (holds the BACKPACK label)
   const CRAFT_W = 300;
 
   class InventoryScreen extends Screen {
-    enter() { this.held = null; this.from = -1; this.dragging = false; this.recipe = 0; this.note = ''; this.noteGood = false; }
+    enter() { this.held = null; this.from = -1; this.dragging = false; this.recipe = 0; this.scroll = 0; this.note = ''; this.noteGood = false; }
     exit() {
       // Anything still on the cursor goes back into the backpack.
       if (this.held) { S.world.player.inv.add(this.held.item, this.held.count); this.held = null; }
@@ -443,22 +507,32 @@
       const totalW = wide ? GRID_W + 24 + CRAFT_W : GRID_W;
       const left = Math.round(view.w / 2 - totalW / 2);
       const top = 110;
+      const nSlots = S.world.player.inv.slots.length, ROWS = Math.ceil(nSlots / COLS);     // a backpack adds slots
       const gridH = ROWS * SLOT + (ROWS - 1) * SGAP + HOT_GAP;
       const slots = [];
-      for (let i = 0; i < S.INV_SIZE; i++) {
+      for (let i = 0; i < nSlots; i++) {
         const r = Math.floor(i / COLS), c = i % COLS;
         slots.push({ x: left + c * (SLOT + SGAP), y: top + r * (SLOT + SGAP) + (r > 0 ? HOT_GAP : 0), w: SLOT, h: SLOT });
       }
       const cx = wide ? left + GRID_W + 24 : left;
-      let cy = wide ? top : top + gridH + 36;
+      const craftTop = wide ? top : top + gridH + 36;
+      const listH = Math.max(90, view.h - 34 - craftTop);          // the recipe list scrolls inside this window
+      let cy = craftTop;
       const cards = S.RECIPES.map((r, i) => {
-        const h = 8 + 40 + 4 + r.ing.length * 15 + 8;
+        const h = 52 + Math.ceil(r.ing.length / 2) * 15;
         const card = { x: cx, y: cy, w: wide ? CRAFT_W : GRID_W, h, i, recipe: r };
-        card.btn = { x: card.x + card.w - 82, y: card.y + 12, w: 72, h: 28 };
         cy += h + 8;
         return card;
       });
-      return { left, top, totalW, wide, slots, cards, craftX: cx, craftTop: wide ? top : top + gridH + 36, bottom: Math.max(cy, top + gridH) };
+      const maxScroll = Math.max(0, cy - craftTop - listH);
+      this.scroll = Math.max(0, Math.min(this.scroll || 0, maxScroll));
+      for (const card of cards) {
+        card.y -= this.scroll;
+        card.btn = { x: card.x + card.w - 82, y: card.y + 12, w: 72, h: 28 };
+        card.shown = card.y + card.h > craftTop && card.y < craftTop + listH;
+      }
+      const clip = { x: cx - 4, y: craftTop, w: (wide ? CRAFT_W : GRID_W) + 8, h: listH };
+      return { left, top, totalW, wide, slots, cards, clip, maxScroll, craftX: cx, craftTop, bottom: Math.max(cy, top + gridH) };
     }
 
     slotAt(x, y) {
@@ -501,7 +575,7 @@
       // slots
       const hov = this.slotAt(Input.mouse.x, Input.mouse.y);
       ctx.font = 'bold 11px monospace';
-      for (let i = 0; i < S.INV_SIZE; i++) {
+      for (let i = 0; i < inv.slots.length; i++) {
         const s = L.slots[i], slot = inv.slots[i];
         const active = false, hot = i === hov, isHotbar = i < S.HOTBAR_SIZE;
         darkBox(s, hot && !active, active);
@@ -515,10 +589,14 @@
         }
       }
 
-      // recipes
+      // recipes (a scrolling list clipped to its window)
+      ctx.save();
+      ctx.beginPath(); ctx.rect(L.clip.x, L.clip.y, L.clip.w, L.clip.h); ctx.clip();
+      const mouseIn = Input.mouseOver(L.clip.x, L.clip.y, L.clip.w, L.clip.h);
       for (const c of L.cards) {
+        if (!c.shown) continue;
         const r = c.recipe, ok = this.canCraft(r), chosen = c.i === this.recipe;
-        const hotCard = Input.mouseOver(c.x, c.y, c.w, c.h);
+        const hotCard = mouseIn && Input.mouseOver(c.x, c.y, c.w, c.h);
         darkBox(c, hotCard && !chosen, chosen);
         g.icon(r.product[0], c.x + 8, c.y + 8);
         ctx.textAlign = 'left';
@@ -526,7 +604,7 @@
         g.color('rgb(235,245,255)');
         g.text((r.product[1] > 1 ? r.product[1] + 'x ' : '') + r.product[0].name, c.x + 48, c.y + 28);
 
-        const b = c.btn, bh = Input.mouseOver(b.x, b.y, b.w, b.h);
+        const b = c.btn, bh = mouseIn && Input.mouseOver(b.x, b.y, b.w, b.h);
         g.color(ok ? (bh ? 'rgb(90,230,90)' : 'rgb(0,190,0)') : 'rgba(255,255,255,0.15)');
         g.rect(b.x, b.y, b.w, b.h);
         ctx.textAlign = 'center';
@@ -536,15 +614,21 @@
 
         ctx.textAlign = 'left';
         ctx.font = '12px monospace';
-        r.ing.forEach(([item, n], k) => {
-          const have = inv.count(item), enough = have >= n;
-          g.color(enough ? 'rgb(120,235,120)' : 'rgb(255,120,120)');
-          g.text(n + ' ' + item.name, c.x + 14, c.y + 62 + k * 15);
-          ctx.textAlign = 'right';
-          g.color('rgb(160,175,200)');
-          g.text('have ' + have, c.x + c.w - 14, c.y + 62 + k * 15);
-          ctx.textAlign = 'left';
+        r.ing.forEach(([item, n], k) => {          // two per line: have/need name
+          const have = inv.count(item);
+          g.color(have >= n ? 'rgb(120,235,120)' : 'rgb(255,120,120)');
+          g.text(have + '/' + n + ' ' + item.name, c.x + 14 + (k % 2) * c.w / 2, c.y + 56 + Math.floor(k / 2) * 15);
         });
+        if (r.product[0].hint) {                       // tools: what they do (shown under the name)
+          ctx.font = '10px monospace'; g.color('rgb(160,175,200)');
+          g.text(r.product[0].hint, c.x + 48, c.y + 42);
+        }
+      }
+      ctx.restore();
+      if (L.maxScroll > 0) {                           // scroll bar
+        const k = L.clip.h / (L.clip.h + L.maxScroll), bx = L.clip.x + L.clip.w - 3;
+        g.color('rgba(255,255,255,0.12)'); g.rect(bx, L.clip.y, 3, L.clip.h);
+        g.color('rgba(255,255,255,0.45)'); g.rect(bx, L.clip.y + (this.scroll / L.maxScroll) * L.clip.h * (1 - k), 3, L.clip.h * k);
       }
 
       // tooltip
@@ -580,6 +664,9 @@
       ctx.font = '10px sans-serif';
     }
 
+    // Wheel over the recipe list scrolls it.
+    onWheel(n) { this.scroll += n * 60; }
+
     onKey(key, repeat) {
       if (repeat) return;
       if (key === Input.key('inventory') || key === 'escape') Screens.pop();
@@ -589,7 +676,7 @@
     onClick(x, y) {
       const L = this.layout(), inside = (b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
       for (const c of L.cards) {
-        if (!inside(c)) continue;
+        if (!c.shown || !inside(c) || !inside(L.clip)) continue;
         this.recipe = c.i;
         if (inside(c.btn)) this.craft(c.recipe);
         return;
@@ -597,6 +684,141 @@
       const i = this.slotAt(x, y);
       if (i >= 0) this.clickSlot(i);
     }
+  }
+
+  // ---------- Chest ----------
+  // Opened with E next to a placed Chest (GameScreen.use). The chest's slots on top, your backpack below;
+  // click a stack to pick it up and a slot to drop it (same rules as the inventory), or Shift+click a stack
+  // to send it straight to the other side. Whatever is still on the cursor goes back when it closes.
+  class ChestScreen extends Screen {
+    open(chest) { this.chest = chest; return this; }
+    enter() { this.held = null; this.from = null; this.dragging = false; }
+    exit() {
+      const h = this.held;
+      if (!h) return;
+      const mine = S.world.player.inv, back = this.from ? this.from.inv : mine;
+      if (!back.add(h.item, h.count)) { if (!mine.add(h.item, h.count)) this.chest.inv.add(h.item, h.count); }
+      this.held = null;
+    }
+
+    layout() {
+      const pack = S.world.player.inv, chest = this.chest.inv;
+      const rowsC = Math.ceil(chest.slots.length / COLS), rowsP = Math.ceil(pack.slots.length / COLS);
+      const sz = Math.max(30, Math.min(SLOT, Math.floor((view.h - 190) / (rowsC + rowsP)) - SGAP));
+      const gw = COLS * sz + (COLS - 1) * SGAP, left = Math.round(view.w / 2 - gw / 2);
+      const topC = 96, topP = topC + rowsC * (sz + SGAP) + 40;
+      const make = (inv, top) => inv.slots.map((_, i) => ({
+        x: left + (i % COLS) * (sz + SGAP), y: top + Math.floor(i / COLS) * (sz + SGAP), w: sz, h: sz, inv, i,
+      }));
+      return { sz, left, gw, topC, topP, slots: make(chest, topC).concat(make(pack, topP)) };
+    }
+    slotAt(x, y) {
+      return this.layout().slots.find(s => x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h) || null;
+    }
+
+    clickSlot(ref) {
+      const slot = ref.inv.slots[ref.i];
+      if (!this.held) {
+        if (slot.count <= 0) return;
+        if (Input.shift) {                            // quick move to the other side
+          const other = ref.inv === this.chest.inv ? S.world.player.inv : this.chest.inv;
+          if (other.add(slot.item, slot.count)) { slot.item = S.ITEMS.none; slot.count = 0; }
+          return;
+        }
+        this.held = { item: slot.item, count: slot.count };
+        this.from = ref;
+        this.dragging = true;
+        slot.item = S.ITEMS.none; slot.count = 0;
+        return;
+      }
+      if (slot.count <= 0) { slot.item = this.held.item; slot.count = this.held.count; this.held = null; }
+      else if (slot.item === this.held.item) { slot.count += this.held.count; this.held = null; }
+      else {
+        const t = { item: slot.item, count: slot.count };
+        slot.item = this.held.item; slot.count = this.held.count;
+        this.held = t;
+        this.from = ref;
+      }
+    }
+
+    update() {
+      if (!this.dragging || Input.mouse.down) return;
+      this.dragging = false;
+      if (!this.held) return;
+      const ref = this.slotAt(Input.mouse.x, Input.mouse.y), h = this.held, f = this.from;
+      if (ref && !(ref.inv === f.inv && ref.i === f.i)) this.clickSlot(ref);
+      else if (!ref) {                                // dropped outside: back where it came from
+        const slot = f.inv.slots[f.i];
+        if (slot.count <= 0) { slot.item = h.item; slot.count = h.count; } else f.inv.add(h.item, h.count);
+        this.held = null;
+      }
+    }
+
+    draw(g) {
+      const ctx = g.ctx, L = this.layout(), cx = view.w / 2, hov = this.slotAt(Input.mouse.x, Input.mouse.y);
+      g.color('rgb(8,14,30)');
+      g.rect(0, 0, view.w, view.h);
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 22px monospace';
+      g.color('rgb(90,230,90)');
+      g.text('Chest', cx, 34);
+      ctx.font = '12px monospace';
+      g.color('rgb(200,215,230)');
+      g.text('Click a stack to pick it up, click a slot to drop it. Shift+click moves a stack across.', cx, 58);
+      ctx.textAlign = 'left';
+      ctx.font = 'bold 12px monospace';
+      g.color('rgb(160,175,200)');
+      g.text('CHEST', L.left, L.topC - 12);
+      g.text('BACKPACK', L.left, L.topP - 12);
+      ctx.font = 'bold 11px monospace';
+      const inv = S.world.player.inv;
+      for (const s of L.slots) {
+        const slot = s.inv.slots[s.i], isHot = s.inv === inv && s.i < S.HOTBAR_SIZE, on = hov && hov.inv === s.inv && hov.i === s.i;
+        darkBox(s, on, false);
+        if (isHot && !on) { g.color('rgb(30,40,70)'); g.rect(s.x, s.y, s.w, s.h); }
+        if (s.inv === inv && s.i === inv.hotbar) { g.color('rgb(150,60,230)'); g.outline(s.x + 1, s.y + 1, s.w - 2, s.h - 2); }
+        g.icon(slot.item, s.x + Math.round((s.w - 32) / 2), s.y + Math.round((s.h - 32) / 2));
+        if (slot.count > 0) {
+          ctx.textAlign = 'right';
+          g.color('rgb(235,245,255)');
+          g.text(String(slot.count), s.x + s.w - 3, s.y + s.h - 7);
+        }
+      }
+      if (!this.held && hov && hov.inv.slots[hov.i].count > 0) {
+        const m = Input.mouse, name = hov.inv.slots[hov.i].item.name;
+        ctx.font = '12px monospace';
+        ctx.textAlign = 'left';
+        const tw = Math.ceil(ctx.measureText(name).width) + 20;
+        const tx = Math.min(m.x + 14, view.w - tw - 4), ty = m.y + 16;
+        darkBox({ x: tx, y: ty, w: tw, h: 24 }, false, false);
+        g.color('rgb(235,245,255)');
+        g.text(name, tx + 10, ty + 12);
+      }
+      if (this.held) {
+        const m = Input.mouse, hx = m.x - 16, hy = m.y - 16;
+        g.icon(this.held.item, hx, hy);
+        ctx.font = 'bold 11px monospace';
+        ctx.textAlign = 'right';
+        g.color('rgb(0,0,0)');
+        g.text(String(this.held.count), hx + 33, hy + 25);
+        g.color('rgb(235,245,255)');
+        g.text(String(this.held.count), hx + 32, hy + 24);
+      }
+      ctx.textAlign = 'center';
+      ctx.font = '12px monospace';
+      g.color('rgba(200,215,230,0.7)');
+      g.text(Input.keyName(Input.key('use')) + ' / Esc: close', cx, view.h - 18);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.font = '10px sans-serif';
+    }
+
+    onKey(key, repeat) {
+      if (repeat) return;
+      if (key === 'escape' || key === Input.key('inventory') || key === Input.key('use')) Screens.pop();
+    }
+    onClick(x, y) { const ref = this.slotAt(x, y); if (ref) this.clickSlot(ref); }
   }
 
   // ---------- Dev menu ----------
@@ -638,14 +860,23 @@
         { label: '+10 Upgrade Points', act: () => { p.kills += 10; return 'Upgrade points: ' + p.kills; } },
         { label: 'Heal & Refill Stats', act: () => { p.hp = p.upgrades[1]; p.hunger = 10000; p.thirst = 10000; p.warmth = 5000; return 'Stats refilled'; } },
         { label: 'Give Crafting Materials', act: () => give([[I.wood, 100], [I.stick, 100], [I.stone, 100], [I.coal, 100]]) },
-        { label: 'Give Buildables (1 each)', act: () => give([[I.campfire, 1], [I.teleportPad, 1], [I.turret, 1]]) },
-        { label: 'Give Food & Water (x50)', act: () => give([[I.berry, 50], [I.water, 50], [I.leaf, 50]]) },
+        { label: 'Give Buildables (walls x10, traps x10)', act: () => give([[I.campfire, 1], [I.teleportPad, 1], [I.turret, 1], [I.farm, 1], [I.well, 1], [I.wall, 10], [I.gate, 10], [I.spikeTrap, 10], [I.landmine, 10], [I.woodWall, 10], [I.goldWall, 10], [I.decoy, 3], [I.bed, 1]]) },
+        { label: 'Give Hammer, Chest, Gold Turret, Boots, Backpack', act: () => give([[I.hammer, 1], [I.chest, 1], [I.goldTurret, 1], [I.boots, 1], [I.backpack, 1]]) },
+        { label: 'Give All Tools (1 each)', act: () => give([[I.pickaxe, 1], [I.axe, 1], [I.hoe, 1], [I.bucket, 1], [I.fishingRod, 1], [I.goldPickaxe, 1], [I.goldAxe, 1], [I.goldHoe, 1], [I.goldBucket, 1], [I.goldFishingRod, 1]]) },
+        { label: 'Give Food & Water (x50)', act: () => give([[I.berry, 50], [I.water, 50], [I.leaf, 50], [I.meat, 20]]) },
+        { label: 'Give Cooking Kit (raw food, salt, torches)', act: () => give([[I.meat, 20], [I.fish, 10], [I.salt, 20], [I.leaf, 20], [I.stick, 20], [I.coal, 10], [I.campfire, 1], [I.bandage, 5], [I.torch, 3]]) },
         { label: 'God Mode: ' + (d.god ? 'On' : 'Off'), on: d.god, act: () => { setGod(!d.god); return 'God mode ' + (d.god ? 'on' : 'off'); } },
         { label: 'Freeze Time: ' + (d.freeze ? 'On' : 'Off'), on: d.freeze, act: () => { d.freeze = !d.freeze; d.frozenAt = w.time; return 'Time ' + (d.freeze ? 'frozen' : 'running'); } },
         { label: 'Bot Info Overlay: ' + (d.botInfo ? 'On' : 'Off'), on: d.botInfo, act: () => { d.botInfo = !d.botInfo; return 'Bot info ' + (d.botInfo ? 'on' : 'off'); } },
         { label: 'Bot Needs: ' + (S.BOT_NEEDS ? 'On' : 'Off'), on: S.BOT_NEEDS, act: () => { S.BOT_NEEDS = !S.BOT_NEEDS; return 'Bot needs ' + (S.BOT_NEEDS ? 'on' : 'off'); } },
         { label: 'Set Day', act: () => { w.time = 0; d.frozenAt = 0; return 'Daytime'; } },
         { label: 'Set Night', act: () => { w.time = S.DAY_END; d.frozenAt = S.DAY_END; return 'Night time'; } },
+        { label: 'Teleport to Nearest Animal', act: () => {
+            let best = null, bd = Infinity;
+            for (const c of w.critters) if (!c.dead) { const d = S.dist(c, p); if (d < bd) { bd = d; best = c; } }
+            if (!best) return 'No animals alive';
+            p.setPos(best.x - 70, best.y); return 'Next to a ' + best.sp.name.toLowerCase();
+          } },
         { label: 'Teleport to Base', act: () => { p.team.spawn(p); return 'Teleported to a base'; } },
       ];
     }
@@ -706,6 +937,7 @@
     update() {
       const w = S.world, p = w.player;
       w.update();
+      S.flushGains();
       S.deathLog.tick();
       if (S.dev.freeze) w.time = S.dev.frozenAt;   // dev: hold the time of day
 
@@ -716,9 +948,10 @@
       }
 
       // movement: each axis checks only the top-left point, so diagonals are faster
-      const sp = p.upgrades[0] * S.PLAYER_SPEED, map = w.map;
+      const sp = (p.upgrades[0] + (p.gear.boots ? S.GEAR.bootsSpeed : 0)) * S.PLAYER_SPEED, map = w.map;
       const step = (nx, ny) => {
-        if (map.solidAt(nx, ny)) return;
+        if (map.solidAt(nx, ny, true)) return;
+        if (map.wallCount && map.wallBox(nx - 6, ny - 6, nx + 16, ny + 16, true)) return;      // placed walls block the whole body (gates are open to you)
         p.setPos(nx, ny);
         p.hunger--;
         p.warmth = Math.min(p.warmth + 1, 10000);
@@ -735,6 +968,8 @@
       if (key >= '0' && key <= '9' && key.length === 1) { p.spendPoint(w, +key); return; }
       if (key === 'escape') { if (!repeat) Screens.push(S.screens.pause); }
       else if (key === K('use')) this.use(w);
+      else if (key === K('pickup')) { if (!repeat) this.pickup(w); }
+      else if (key === K('stats')) { if (!repeat) S.hud.showStats = !S.hud.showStats; }
       else if (key === K('autofire')) { if (!repeat) p.autofire = !p.autofire; }
       else if (key === K('inventory')) { if (!repeat) Screens.push(S.screens.inventory); }
       else if (key === K('craft')) { if (!repeat) Screens.push(S.screens.inventory); }
@@ -751,13 +986,65 @@
       inv.hotbar = (((inv.hotbar + n) % size) + size) % size;
     }
 
+    // Pick Up key: put the nearest turret, campfire or teleport pad back in the backpack.
+    // Pads get a longer reach because standing within 30 px teleports you.
+    pickup(w) {
+      const p = w.player;
+      if (S.toolTier(w, 'hammer') > 0 && this.hammer(w)) return;       // a damaged wall / turret in reach: repair it
+      let best = null, item = null, bd = Infinity;
+      for (const e of w.entities) {
+        if (e.gone) continue;
+        const it = e instanceof S.Turret ? (e.tier === 2 ? S.ITEMS.goldTurret : e.tier === 3 ? S.ITEMS.decoy : S.ITEMS.turret) : e instanceof S.Chest ? S.ITEMS.chest : e instanceof S.Campfire ? S.ITEMS.campfire
+          : e instanceof S.Bed ? S.ITEMS.bed
+          : e instanceof S.TeleportPad ? S.ITEMS.teleportPad
+          : e instanceof S.Farm ? S.ITEMS.farm : e instanceof S.Well ? S.ITEMS.well : e instanceof S.Gate ? S.ITEMS.gate : e instanceof S.GoldWall ? S.ITEMS.goldWall : e instanceof S.WoodWall ? S.ITEMS.woodWall : e instanceof S.Wall ? S.ITEMS.wall
+          : e instanceof S.SpikeTrap ? S.ITEMS.spikeTrap : e instanceof S.Landmine && e.boom <= 0 ? S.ITEMS.landmine : null;
+        if (!it) continue;
+        const d = e instanceof S.Wall ? e.distTo(p.x + 5, p.y + 5) : S.dist(e, p);
+        if (d < (it === S.ITEMS.teleportPad ? 60 : 40) && d < bd) { best = e; item = it; bd = d; }
+      }
+      if (!best) return;
+      if (best instanceof S.Chest && !best.isEmpty()) { S.deathLog.push([{ t: 'Empty the chest first', c: '#ffb36b' }]); return; }
+      if (!p.inv.add(item, 1)) { S.deathLog.push([{ t: 'Backpack full', c: '#ffb36b' }]); return; }
+      if (best instanceof S.Turret) best.die(w);
+      else if (best instanceof S.Wall) best.remove(w);
+      else if (best instanceof S.SpikeTrap || best instanceof S.Landmine) { best.gone = true; w.dirty = true; }   // a worn spike trap comes back as a fresh one
+      else { best.lit = false; best.gone = true; w.dirty = true; }
+      S.deathLog.push([{ t: 'Picked up ' + item.name, c: '#8fe3a0' }]);
+    }
+
+    // Hammer selected: F repairs the nearest damaged wall or turret within S.HAMMER.reach by S.HAMMER.repair of
+    // its max hp. Returns true if something was repaired (otherwise F falls through to picking up).
+    hammer(w) {
+      const p = w.player;
+      let best = null, bd = Infinity;
+      for (const e of w.entities) {
+        if (e.gone || !(e instanceof S.Wall || e instanceof S.Turret)) continue;
+        const full = e instanceof S.Wall ? e.maxHp : e.upgrades[1];
+        if (e.hp >= full) continue;
+        const d = e instanceof S.Wall ? e.distTo(p.x + 5, p.y + 5) : S.dist(e, p);
+        if (d < S.HAMMER.reach && d < bd) { best = e; bd = d; }
+      }
+      if (!best || !best.repair(S.HAMMER.repair)) return false;
+      S.deathLog.push([{ t: 'Repaired ' + (best instanceof S.Gate ? 'gate' : best instanceof S.GoldWall ? 'gold wall' : best instanceof S.WoodWall ? 'wood wall' : best instanceof S.Wall ? 'wall' : best.tier === 2 ? 'gold turret' : best.tier === 3 ? 'decoy' : 'turret'), c: '#8fe3a0' }]);
+      return true;
+    }
+
     // Use key (E): use everything within 40 px, then the selected item.
     use(w) {
       const p = w.player, list = w.entities, n = list.length;
+      w.fireNear = 0;
       for (let i = 0; i < n; i++) {
         const e = list[i];
         if (e.usable && S.dist(e, p) < 40) e.use(w);
       }
+      if (w.chestOpen) {                       // a chest was in reach: open it instead of using the selected item
+        const c = w.chestOpen;
+        w.chestOpen = null;
+        Screens.push(S.screens.chest.open(c));
+        return;
+      }
+      if (w.bedUsed) { w.bedUsed = false; return; }       // a bed was in reach: sleep (or not) instead of using the selected item
       const slot = p.inv.selected();
       if (slot.count > 0 && slot.item.use && slot.item.use(w, slot)) slot.count--;
       p.inv.normalize();
@@ -765,9 +1052,13 @@
 
     draw(g) {
       const w = S.world, p = w.player;
+      const held = p.inv.selected();
+      const ghost = held.count > 0 && [S.ITEMS.wall, S.ITEMS.gate, S.ITEMS.woodWall, S.ITEMS.goldWall].includes(held.item) ? S.wallPlan(w) : null;     // before the zoom window: mouseWorld wants the real view size
       g.beginWorld(S.ZOOM);
       view.follow(p);
       drawWorld(g, w, Math.floor(p.x / BS), Math.floor(p.y / BS));
+      S.drawTorchLight(g, w, view);
+      if (ghost) S.drawWallGhost(g, ghost);
       g.endWorld();
       this.hud(g, w, p);
     }
@@ -799,6 +1090,8 @@
     S.screens.game = new GameScreen();
     S.screens.pause = new PauseScreen();
     S.screens.inventory = new InventoryScreen();
+    S.screens.chest = new ChestScreen();
     S.screens.dev = new DevScreen();
+    S.screens.tutorial = new S.TutorialScreen();   // tutorial.js loads after this file
   };
 })(Skizzle);
