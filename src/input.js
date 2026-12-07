@@ -148,6 +148,10 @@
       e.preventDefault();
       S.gfx.exportPng('game.png');
     }
+    if (k === 'o' && !Input.capture) {
+      e.preventDefault();
+      Skizzle.exportSprites('cached-sprites.zip');
+    }
 
     if (!down.has(k)) { down.add(k); queued.add(k); }
   }, true);
