@@ -29,7 +29,7 @@
   const note = (t, c) => S.deathLog.push([{ t, c: c || '#8fe3a0' }]);
   const eat = (w, food, heal) => {
     const p = w.player;
-    p.hunger = Math.min(p.hunger + food, 10000);
+    p.hunger = Math.min(p.hunger + food, S.STAT_MAX);
     p.hp = Math.min(p.hp + heal, p.upgrades[1]);
     return true;
   };
@@ -68,12 +68,12 @@
     { key: 'berry', id: 5, name: 'Berry', icon: [['circle', 'red', 16]],
       use: w => {
         const p = w.player;
-        p.hunger = Math.min(p.hunger + S.BERRY_FOOD, 10000);
+        p.hunger = Math.min(p.hunger + S.BERRY_FOOD, S.STAT_MAX);
         p.hp = Math.min(p.hp + 1, p.upgrades[1]);
         return true;
       } },
     { key: 'water', id: 6, name: 'Water', icon: [['circle', 'blue', 16]],
-      use: w => { const p = w.player; p.thirst = Math.min(p.thirst + S.WATER_DRINK, 10000); return true; } },
+      use: w => { const p = w.player; p.thirst = Math.min(p.thirst + S.WATER_DRINK, S.STAT_MAX); return true; } },
     { key: 'teleportPad', id: 7, name: 'Teleport Pad',
       icon: [['circle', 'grey', 16], ['circle', 'purple', 8]],
       use: w => w.placePad() },
@@ -91,10 +91,10 @@
     { key: 'farm', id: 14, name: 'Farm', icon: [], use: w => { w.add(new S.Farm(w.player.x, w.player.y)); return true; } },
     { key: 'well', id: 15, name: 'Well', icon: [], use: w => { w.add(new S.Well(w.player.x, w.player.y)); return true; } },
     // Tools: no use(), they work while selected in the hotbar (see S.toolTier). tier 1 basic, 2 gold.
-    { key: 'pickaxe',        id: 16, name: 'Pickaxe',          icon: [], tool: { kind: 'pickaxe', tier: 1 }, hint: 'Rocks: 2 loot per E' },
-    { key: 'goldPickaxe',    id: 17, name: 'Gold Pickaxe',     icon: [], tool: { kind: 'pickaxe', tier: 2 }, hint: 'Rocks: 3 loot per E' },
-    { key: 'axe',            id: 18, name: 'Axe',              icon: [], tool: { kind: 'axe', tier: 1 },     hint: 'Trees: 2 loot per E' },
-    { key: 'goldAxe',        id: 19, name: 'Gold Axe',         icon: [], tool: { kind: 'axe', tier: 2 },     hint: 'Trees: 3 loot per E' },
+    { key: 'pickaxe',        id: 16, name: 'Pickaxe',          icon: [], tool: { kind: 'pickaxe', tier: 1 }, hint: 'Rocks: 2 loot per E, mines +50%' },
+    { key: 'goldPickaxe',    id: 17, name: 'Gold Pickaxe',     icon: [], tool: { kind: 'pickaxe', tier: 2 }, hint: 'Rocks: 3 loot per E, mines +100%' },
+    { key: 'axe',            id: 18, name: 'Axe',              icon: [], tool: { kind: 'axe', tier: 1 },     hint: 'Trees: 2 loot per E, saplings +50%' },
+    { key: 'goldAxe',        id: 19, name: 'Gold Axe',         icon: [], tool: { kind: 'axe', tier: 2 },     hint: 'Trees: 3 loot per E, saplings +100%' },
     { key: 'hoe',            id: 20, name: 'Hoe',              icon: [], tool: { kind: 'hoe', tier: 1 },     hint: 'Bushes +1 berry, farms +50%' },
     { key: 'goldHoe',        id: 21, name: 'Gold Hoe',         icon: [], tool: { kind: 'hoe', tier: 2 },     hint: 'Bushes +2 berries, farms +100%' },
     { key: 'bucket',         id: 22, name: 'Bucket',           icon: [], tool: { kind: 'bucket', tier: 1 },  hint: 'Lakes +1 water, wells +50%' },
@@ -148,6 +148,12 @@
       } },
     // Tool kind 'torch': no use(), it works while selected in the hotbar (see Player.update and S.drawTorchLight).
     { key: 'torch', id: 45, name: 'Torch', icon: [], tool: { kind: 'torch', tier: 1 }, hint: 'Night: warmer, lights nearby' },
+    // Mine (explicitly requested): a placed producer like the farm, but it fills with stone.
+    { key: 'stoneMine', id: 46, name: 'Mine', icon: [], hint: 'E: place it. It fills with stone',
+      use: w => { w.add(new S.Mine(w.player.x, w.player.y)); return true; } },
+    // Respawn beacon (explicitly requested): place it, and your next death (or page reload) puts you there.
+    { key: 'beacon', id: 47, name: 'Respawn Beacon', icon: [], hint: 'Place it: you respawn here once, then it breaks',
+      use: w => w.placeBeacon() },
   ];
 
   // Wandering animals (explicitly requested). To add an animal: add a row here, a count in S.CRITTERS
@@ -172,6 +178,29 @@
     S.ITEMS[d.key] = d;
     S.ITEM_BY_ID.set(d.id, d);
   }
+
+  // Effect lines for tooltips (['+5 hunger', '+5 HP']), read from the same constants the use() callbacks
+  // use, so it can never drift from the real numbers. Returns null for items that restore nothing.
+  const effectOf = {
+    leaf:       () => [0, 0, 1],
+    berry:      () => [S.BERRY_FOOD, 0, 1],
+    water:      () => [0, S.WATER_DRINK, 0],
+    fish:       () => [S.TOOL.fishFood, 0, S.TOOL.fishHeal],
+    meat:       () => [S.MEAT.food, 0, S.MEAT.heal],
+    cookedMeat: () => [S.COOK.meat.food, 0, S.COOK.meat.heal],
+    cookedFish: () => [S.COOK.fish.food, 0, S.COOK.fish.heal],
+    jerky:      () => [S.JERKY.food, 0, S.JERKY.heal],
+    bandage:    () => [0, 0, S.BANDAGE.heal],
+  };
+  S.itemEffect = function (item) {
+    const f = item && effectOf[item.key];
+    if (!f) return null;
+    const [hunger, thirst, hp] = f(), parts = [];
+    if (hunger) parts.push('+' + hunger + ' hunger');
+    if (thirst) parts.push('+' + thirst + ' thirst');
+    if (hp) parts.push('+' + hp + ' HP');
+    return parts;
+  };
 
   const I = S.ITEMS;
   S.RECIPES = [
@@ -212,6 +241,10 @@
     { product: [I.jerky, 2],          ing: [[I.meat, 1], [I.salt, 1]] },
     { product: [I.bandage, 1],        ing: [[I.leaf, 5], [I.stick, 5]] },
     { product: [I.torch, 1],          ing: [[I.stick, 5], [I.coal, 2]] },
+    // Mine (explicitly requested).
+    { product: [I.stoneMine, 1],      ing: [[I.wood, 40], [I.stick, 30], [I.coal, 10]] },
+    // Respawn beacon (explicitly requested).
+    { product: [I.beacon, 1],         ing: [[I.stone, 30], [I.coal, 10], [I.wood, 20]] },
   ];
 
   // Loot tables, in percent.
@@ -226,6 +259,7 @@
     { id: 'down',       label: 'Move Down',      def: 's' },
     { id: 'left',       label: 'Move Left',      def: 'a' },
     { id: 'right',      label: 'Move Right',     def: 'd' },
+    { id: 'sneak',      label: 'Walk Slowly (hold)', def: 'shift' },
     { id: 'use',        label: 'Use / Interact', def: 'e' },
     { id: 'pickup',     label: 'Pick Up Building', def: 'f' },
     { id: 'stats',      label: 'Show / Hide Stats', def: 'c' },

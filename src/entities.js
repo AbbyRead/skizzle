@@ -217,8 +217,8 @@
     constructor(w) {
       super(w.blue);
       this.range = S.PLAYER_HIT_RADIUS;
-      this.hunger = 10000;
-      this.thirst = 10000;
+      this.hunger = S.STAT_MAX;
+      this.thirst = S.STAT_MAX;
       this.warmth = 5000;
       this.kills = 2;        // unspent upgrade points
       this.totalKills = 0;
@@ -244,7 +244,7 @@
       this.reload++;
       if (!this.baseBurn(w)) this.regen();
       this.addBullet(w);
-      this.thirst -= 0.1;
+      this.thirst -= S.THIRST_PER_TICK;
       if (!w.isDay()) this.warmth -= 1 - (S.toolTier(w, 'torch') ? S.TORCH.warmth : 0);     // a held torch slows the night cold
       else this.warmth = Math.min(this.warmth + 1, 5000);
       this.inv.normalize();
@@ -263,13 +263,19 @@
 
     awardKill() { this.kills++; this.totalKills++; }
 
-    die() {
+    die(w) {
       this.hp = 100;
-      this.hunger = 10000;     // full bars, same as a fresh start
-      this.thirst = 10000;
+      this.hunger = S.STAT_MAX;     // full bars, same as a fresh start
+      this.thirst = S.STAT_MAX;
       this.warmth = 5000;
       this.upgrades = S.newUpgrades();
-      this.team.spawn(this);
+      w = w || S.world;
+      const b = w && w.beacon;
+      if (b && !b.gone) {           // respawn at the beacon instead of base, and it breaks
+        this.setPos(b.x, b.y);
+        b.gone = true; w.dirty = true; w.beacon = null;
+        S.deathLog.push([{ t: 'Your respawn beacon broke', c: '#ffb36b' }]);
+      } else this.team.spawn(this);
     }
 
     draw(g, v) {
@@ -335,7 +341,7 @@
 
   // Personality look (draw only): each type has its own hull and barrel (sprites.js `tank` /
   // `drawTankTop` take the archetype name): arrowhead hull + short orange cannon = rusher, slim hull + long
-  // scoped barrel = sniper, wide treaded hull + thick barrel = tank, loot sack + brass barrel = scavenger,
+  // scoped barrel = sniper, wide treaded hull + thick barrel = tank, brass barrel = scavenger,
   // teal-trimmed cube = balanced. The player keeps the plain cube with the white rim.
 
   // Play style markings (draw only): yellow spikes = rammer, sandbag ring = camper,
@@ -408,10 +414,10 @@
       if (!v.visible(this.x, this.y, 20)) return;
       const cx = this.x + v.ox + 5, cy = this.y + v.oy + 5;
       const arch = this.brain.ready ? this.brain.arch.name : undefined;
-      g.sprite(S.sprites.tank(this.team.name, false, arch), cx, cy);
+      g.sprite(S.sprites.tank(this.team.name, false, arch, this.vip), cx, cy);
       // Barrel: the brain's facing (at its target, else the way it walks). The brain eases it,
       // so the barrel swings instead of snapping.
-      S.sprites.drawTankTop(g.ctx, cx, cy, this.brain.ready ? this.brain.face : 0, arch);
+      S.sprites.drawTankTop(g.ctx, cx, cy, this.brain.ready ? this.brain.face : 0, arch, this.vip);
       if (this.brain.ready) {
         S.drawStyle(g.ctx, cx, cy, this.brain.style);
       }
@@ -548,8 +554,8 @@
 
   // ---------- Resources ----------
   // Gathering feedback: every item the player gains from the world goes through S.gain, which adds it
-  // and queues a log line saying what was gained and whether it went to the hotbar or the backpack
-  // (or that the backpack was full). Lines are merged per item and written once per tick by
+  // and queues a notice saying what was gained (marked if it went to the backpack)
+  // or that the backpack was full. Counts are merged per item; once per tick the latest is shown by
   // S.flushGains (called from GameScreen.update). Returns false if nothing could be added.
   S.gainPending = new Map();
   S.gain = function (w, item, n) {
@@ -562,10 +568,9 @@
   };
   S.flushGains = function () {
     if (!S.gainPending.size) return;
-    for (const g of S.gainPending.values()) {
-      if (g.where === 'full') S.deathLog.push([{ t: 'Backpack full: could not take ' + g.n + ' ' + g.item.name, c: '#ffb36b' }]);
-      else S.deathLog.push([{ t: '+' + g.n + ' ' + g.item.name + ' (' + g.where + ')', c: '#8fe3a0' }]);
-    }
+    const g = Array.from(S.gainPending.values()).pop();      // only the latest is shown
+    if (g.where === 'full') S.pickupNote.show('Backpack full: could not take ' + g.n + ' ' + g.item.name, '#ffb36b');
+    else S.pickupNote.show('+' + g.n + ' ' + g.item.name + (g.where === 'backpack' ? ' (backpack)' : ''), '#8fe3a0');
     S.gainPending.clear();
   };
 
@@ -814,6 +819,16 @@
     }
   }
 
+  // ---------- Respawn beacon ----------
+  // A placed beacon (world.beacon). The player's next death moves them here and breaks it (Player.die). Saved as
+  // ['beacon', x, y, 0, 0]; on load the player starts at it. Not usable with E; F picks it up. No randomness.
+  class Beacon extends Entity {
+    draw(g, v) {
+      if (!v.visible(this.x, this.y, 40)) return;
+      g.sprite(S.sprites.beacon(), this.x + v.ox + 16, this.y + v.oy + 16);
+    }
+  }
+
   // ---------- Traps (spike trap, landmine) ----------
   // Both belong to the player's team, so they only ever hurt RED tanks. Bots have no code that looks at them,
   // so they walk straight in. `trapHurt` applies damage (armor ignored); a kill is credited to the player
@@ -1001,16 +1016,16 @@
 
   // Farm and well: player-built, fill up over time, E collects everything. Bots ignore them.
   class Producer extends Entity {
-    constructor(x, y, key, gives) {
+    constructor(x, y, key, gives, tool) {
       super(x, y);
-      this.usable = true; this.key = key; this.gives = gives; this.stock = 0; this.timer = 0;
+      this.usable = true; this.key = key; this.gives = gives; this.tool = tool; this.stock = 0; this.timer = 0;
     }
     update() {
       if (this.stock < S.PRODUCE_MAX && ++this.timer >= S.PRODUCE_TICKS) { this.timer = 0; this.stock++; }
     }
     use(w) {
       if (this.stock <= 0) return;
-      const tier = S.toolTier(w, this.key === 'farm' ? 'hoe' : 'bucket');     // hoe for farms, bucket for wells
+      const tier = S.toolTier(w, this.tool);     // hoe: farm, bucket: well, pickaxe: mine, axe: planted sapling
       if (S.gain(w, S.ITEMS[this.gives], this.stock + Math.floor(this.stock * S.TOOL.produceBonus[tier]))) this.stock = 0;
     }
     draw(g, v) {
@@ -1024,9 +1039,26 @@
       c.restore();
     }
   }
-  class Farm extends Producer { constructor(x, y) { super(x, y, 'farm', 'berry'); } }
-  class Well extends Producer { constructor(x, y) { super(x, y, 'well', 'water'); } }
-  S.Farm = Farm; S.Well = Well;
+  class Farm extends Producer { constructor(x, y) { super(x, y, 'farm', 'berry', 'hoe'); } }
+  class Well extends Producer { constructor(x, y) { super(x, y, 'well', 'water', 'bucket'); } }
+  class Mine extends Producer { constructor(x, y) { super(x, y, 'stoneMine', 'stone', 'pickaxe'); } }
+  // A planted sapling: looks like a tree, but works like the farm: it grows wood over time (same pace
+  // and cap), E collects it all, an axe adds a bonus, F picks the sapling up again. It is not a Tree,
+  // so it no longer gives random loot on every E.
+  class Sapling extends Producer {
+    constructor(x, y) { super(x, y, 'sapling', 'wood', 'axe'); }
+    draw(g, v) {
+      if (!v.visible(this.x, this.y, 30)) return;
+      const sx = this.x + v.ox, sy = this.y + v.oy;
+      g.sprite(S.sprites.tree(this.x, this.y), sx, sy);
+      const c = g.ctx;
+      c.save(); c.font = 'bold 9px monospace'; c.textAlign = 'center';
+      c.lineWidth = 3; c.strokeStyle = '#000'; c.fillStyle = '#fff';
+      c.strokeText(this.stock, sx, sy - 26); c.fillText(this.stock, sx, sy - 26);
+      c.restore();
+    }
+  }
+  S.Farm = Farm; S.Well = Well; S.Mine = Mine; S.Sapling = Sapling;
 
   const padScratch = [];
 
@@ -1049,5 +1081,5 @@
     }
   }
 
-  Object.assign(S, { Wall, Gate, WoodWall, GoldWall, Bed, SpikeTrap, Landmine, Chest, Critter, Entity, Bullet, Fighter, Player, Bot, Turret, Tree, Rock, Lake, Bush, Campfire, TeleportPad });
+  Object.assign(S, { Wall, Gate, WoodWall, GoldWall, Bed, Beacon, SpikeTrap, Landmine, Chest, Critter, Entity, Bullet, Fighter, Player, Bot, Turret, Tree, Rock, Lake, Bush, Campfire, TeleportPad });
 })(Skizzle);

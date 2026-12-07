@@ -19,22 +19,27 @@ const Skizzle = {};
   S.ZOOM = 1.5;
   S.BOT_SPEED = 0.3;
   S.PLAYER_SPEED = 0.6;
+  S.SNEAK_SPEED = 1;              // px per tick while the Sneak key (default Shift) is held; fixed, ignores Speed upgrade and boots
   // Easier targets: BOT_DODGE scales every bot's chance to sidestep an incoming bullet (1 = the
   // original odds); PLAYER_HIT_RADIUS is how close a player bullet must pass to a bot's position to
   // hit it (was 20; bot bullets keep their 10).
   S.BOT_DODGE = 0.35;
   S.PLAYER_HIT_RADIUS = 30;
-  // How much one berry / water restores for the player, out of 10000 (was 10 each).
+  // How much one berry / water restores for the player, out of 100.
   // Health regenerated per SECOND for each Regeneration point (was 1 per tick, i.e. 50 per second).
   S.REGEN_PER_SEC = 1;
-  S.BERRY_FOOD = 100;
+  S.BERRY_FOOD = 1;
+  // Player hunger and thirst run 0..STAT_MAX. Hunger drains per walking step (per axis), thirst per tick.
+  S.STAT_MAX = 100;
+  S.HUNGER_PER_STEP = 0.01;
+  S.THIRST_PER_TICK = S.TICK_MS / 5000;   // 1 every 5 seconds
   // Bases are safe zones (explicitly requested): enemy bullets are destroyed the moment they enter a
   // team's base, and an enemy tank standing in it loses this share of its MAX health per second
   // (so it always dies in 10 s). It ignores armor and regeneration and blocks regeneration while inside.
   S.BASE_BURN = 0.1;
   S.PRODUCE_TICKS = 150;   // farm / well: ticks per berry / water (3 s)
   S.PRODUCE_MAX = 30;      // most one can hold until collected
-  S.WATER_DRINK = 100;
+  S.WATER_DRINK = 1;
   // Gathering tools (explicitly requested). Only the SELECTED hotbar item counts; no durability. Each
   // list is indexed by tier: 0 = no tool, 1 = basic, 2 = gold.
   S.TOOL = {
@@ -44,7 +49,7 @@ const Skizzle = {};
     extraWater: [0, 1, 2],          // extra water per E on a lake (bucket)
     produceBonus: [0, 0.5, 1],      // extra share of a Farm (hoe) / Well (bucket) collection
     fishChance: [0, 0.25, 0.4],     // chance per E on a lake (fishing rod) of a Fish instead of water
-    fishFood: 300,                  // hunger restored by a Fish (out of 10000), a berry gives BERRY_FOOD
+    fishFood: 3,                    // hunger restored by a Fish (out of 100), a berry gives BERRY_FOOD
     fishHeal: 3,                    // hp restored by a Fish (a berry gives 1)
   };
   // How much longer a fighting bot keeps strafing one way before it may switch (1 = original jitter).
@@ -83,7 +88,7 @@ const Skizzle = {};
   // else is unchanged. Nothing about them is saved.
   S.CRITTERS = { cow: 30, pig: 20, chicken: 20 };
   S.CRITTER_RESPAWN = 3000;      // ticks until a killed animal reappears somewhere else (60 s)
-  S.MEAT = { food: 500, heal: 5 };   // hunger (out of 10000) and hp restored by one Meat
+  S.MEAT = { food: 5, heal: 5 };     // hunger (out of 100) and hp restored by one Meat
 
   // Small seeded generator (mulberry32) for animal behaviour and placement.
   let critterSeed = 0x5eed1234;
@@ -134,15 +139,15 @@ const Skizzle = {};
   S.GOLD_WALL = { hp: 900 };
   S.DECOY = { hp: 500, pull: 120 };
 
-  // Food and survival items (explicitly requested). Hunger is out of 10000, hp is plain hp.
+  // Food and survival items (explicitly requested). Hunger is out of 100, hp is plain hp.
   //  COOK:    E on a raw Meat / Fish beside a LIT campfire turns one into the cooked version; the cooked
   //           food restores more hunger and hp than the raw one (S.MEAT, S.TOOL.fishFood / fishHeal).
   //  JERKY:   Meat + Salt (recipe in data.js). Needs no fire; eaten with E.
   //  BANDAGE: E heals `heal` hp at once (refused at full health, nothing is used up).
   //  TORCH:   a tool: only counts while selected in the hotbar. At night it cancels `warmth` of the 1 warmth
   //           the player loses per tick, and lights a glow of `light` px radius around the player (draw only).
-  S.COOK = { meat: { food: 1000, heal: 10 }, fish: { food: 600, heal: 6 } };
-  S.JERKY = { food: 600, heal: 5 };
+  S.COOK = { meat: { food: 10, heal: 10 }, fish: { food: 6, heal: 6 } };
+  S.JERKY = { food: 6, heal: 5 };
   S.BANDAGE = { heal: 20 };
   S.TORCH = { warmth: 0.5, light: 110 };
 

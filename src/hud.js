@@ -194,8 +194,8 @@
     const hpCol = hpFrac > 0.6 ? ['#5fe07a', '#2a9a44'] : hpFrac > 0.3 ? ['#ffd84a', '#c89a10'] : ['#ff6a5e', '#b32018'];
     const rows = [
       ['health', 'Health', p.hp, hpFrac, hpCol],
-      ['hunger', 'Hunger', p.hunger, p.hunger / 10000, ['#ffb454', '#c26e10']],
-      ['thirst', 'Thirst', p.thirst, p.thirst / 10000, ['#6cb8ff', '#2670d0']],
+      ['hunger', 'Hunger', Math.ceil(p.hunger - 1e-6), p.hunger / S.STAT_MAX, ['#ffb454', '#c26e10']],
+      ['thirst', 'Thirst', Math.ceil(p.thirst - 1e-6), p.thirst / S.STAT_MAX, ['#6cb8ff', '#2670d0']],
       ['warmth', 'Warmth', p.warmth, p.warmth / 5000, p.warmth / 5000 < 0.25 ? ['#bfe6ff', '#6aa6d8'] : ['#ff8a4a', '#c8481a']],
     ];
     rows.forEach(([ic, name, v, f, col], i) => {
@@ -266,7 +266,8 @@
     const text = 'Ready ' + (total - out) + ' · Out ' + out;
     ctx.font = 'bold 11px sans-serif';
     const tw = Math.ceil(ctx.measureText(text).width);
-    const w = tw + shown * 15 + 22;
+    const pipsEnd = tw + shown * 15 + 22;
+    const w = pipsEnd + (p.autofire ? 18 : 0);
     panel(x, H - 76, w, 28);
     label(text, x + 8, H - 64, '#fff');
     ctx.font = 'bold 9px sans-serif';
@@ -276,11 +277,36 @@
       ctx.beginPath(); ctx.arc(px, H - 64, 6, 0, TAU); ctx.fill();
       if (b.fire) label(String(Math.max(0, Math.ceil(p.upgrades[5] - b.bounces))), px, H - 63.5, '#fff', 'center');
     }
+    if (p.autofire) {                      // looping arrow: auto fire is on
+      const ax = x + pipsEnd + 4, ay = H - 64;
+      ctx.strokeStyle = ctx.fillStyle = '#8fe3a0'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(ax, ay, 5, 0.5, TAU - 0.5); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(ax + 7, ay); ctx.lineTo(ax + 1.5, ay - 1.5); ctx.lineTo(ax + 6, ay - 6); ctx.fill();
+    }
     const need = 20 - p.upgrades[8], f = need > 0 ? Math.min(1, p.reload / need) : 1;
     ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(x + 8, H - 54, w - 16, 3);
     ctx.fillStyle = f >= 1 ? '#8fe3a0' : '#ffd36b'; ctx.fillRect(x + 8, H - 54, (w - 16) * f, 3);
     ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'left';
   }
+
+  // One-message notice boxes (not the death log): each holds only the latest text, then fades.
+  const NOTE_TICKS = 150, NOTE_FADE = 40;
+  const notice = place => ({
+    text: '', color: '', left: 0,
+    show(text, color) { this.text = text; this.color = color; this.left = NOTE_TICKS; },
+    tick() { if (this.left > 0) this.left--; },
+    draw() {
+      if (this.left <= 0) return;
+      ctx.font = 'bold 12px sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+      const w = Math.ceil(ctx.measureText(this.text).width) + 20, [x, y] = place(w);
+      ctx.globalAlpha = Math.min(1, this.left / NOTE_FADE);
+      panel(x, y, w, 28);
+      label(this.text, x + 10, y + 14.5, this.color);
+      ctx.globalAlpha = 1;
+    },
+  });
+  S.pickupNote = notice(() => [6 + S.HOTBAR_SIZE * 36 + 8 + 6, view.h - 36]);     // right of the hotbar
+  S.topNote = notice(w => [Math.round((view.w - w) / 2), 34]);                    // top centre, under the DEV tag
 
   function hotbar(p) {
     const H = view.h;
@@ -437,6 +463,8 @@
       stats(w, p);
       bottomLeft(w, p);
       hotbar(p);
+      S.pickupNote.draw();
+      S.topNote.draw();
       minimap(w, p);
       deathLog.draw();
       if (mapMode() === 'full') fullMap(w, p);

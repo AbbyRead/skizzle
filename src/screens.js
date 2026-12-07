@@ -73,7 +73,7 @@
     const x0 = Math.max(0, Math.floor(-view.ox / BS)), x1 = Math.min(map.w - 1, Math.floor((view.w - view.ox) / BS));
     const y0 = Math.max(0, Math.floor(-view.oy / BS)), y1 = Math.min(map.h - 1, Math.floor((view.h - view.oy) / BS));
     const day = w.isDay();
-    // Ground and walls are drawn per 250 px block, with a faint tint that varies block to block.
+    // Ground and walls are drawn per 250 px block from cached textures (tiles.js).
     const BL = S.BLOCK, F = S.FINE;
     const fx0 = Math.max(0, Math.floor(-view.ox / BL)), fx1 = Math.min(map.w * F - 1, Math.floor((view.w - view.ox) / BL));
     const fy0 = Math.max(0, Math.floor(-view.oy / BL)), fy1 = Math.min(map.h * F - 1, Math.floor((view.h - view.oy) / BL));
@@ -81,10 +81,7 @@
       for (let fy = fy0; fy <= fy1; fy++) {
         const b = S.BLOCKS[map.cells[Math.floor(fx / F) * map.h + Math.floor(fy / F)]];
         const sx = fx * BL + view.ox, sy = fy * BL + view.oy;
-        g.color(!day && b.nightColor ? b.nightColor : b.color);
-        g.rect(sx, sy, BL, BL);
-        const shade = ((fx * 73856093) ^ (fy * 19349663)) & 3;
-        if (shade) { g.color(b.solid ? 'rgba(255,255,255,' + 0.04 * shade + ')' : 'rgba(0,0,0,' + 0.04 * shade + ')'); g.rect(sx, sy, BL, BL); }
+        S.tiles.draw(g.ctx, map, fx, fy, sx, sy, day, b);   // textured tile + edge shading (tiles.js)
       }
     for (const e of w.entities) if (e.flat) e.draw(g, view);       // traps lie on the ground, under the tanks
     for (const e of w.entities) if (!e.flat) e.draw(g, view);
@@ -633,14 +630,17 @@
 
       // tooltip
       if (!this.held && hov >= 0 && inv.slots[hov].count > 0) {
-        const m = Input.mouse, name = inv.slots[hov].item.name;
+        const m = Input.mouse, item = inv.slots[hov].item, name = item.name, eff = S.itemEffect(item) || [];
         ctx.font = '12px monospace';
         ctx.textAlign = 'left';
-        const tw = Math.ceil(ctx.measureText(name).width) + 20;
-        const tx = Math.min(m.x + 14, view.w - tw - 4), ty = m.y + 16;
-        darkBox({ x: tx, y: ty, w: tw, h: 24 }, false, false);
+        const tw = Math.ceil(Math.max(ctx.measureText(name).width, ...eff.map(l => ctx.measureText(l).width))) + 20;
+        const th = 24 + eff.length * 16;
+        const tx = Math.min(m.x + 14, view.w - tw - 4), ty = Math.min(m.y + 16, view.h - th - 4);
+        darkBox({ x: tx, y: ty, w: tw, h: th }, false, false);
         g.color('rgb(235,245,255)');
         g.text(name, tx + 10, ty + 12);
+        g.color('rgb(120,235,120)');
+        eff.forEach((l, i) => g.text(l, tx + 10, ty + 29 + i * 16));
       }
 
       if (this.held) {
@@ -858,9 +858,9 @@
       return [
         { label: '+1 Upgrade Point', act: () => { p.kills++; return 'Upgrade points: ' + p.kills; } },
         { label: '+10 Upgrade Points', act: () => { p.kills += 10; return 'Upgrade points: ' + p.kills; } },
-        { label: 'Heal & Refill Stats', act: () => { p.hp = p.upgrades[1]; p.hunger = 10000; p.thirst = 10000; p.warmth = 5000; return 'Stats refilled'; } },
+        { label: 'Heal & Refill Stats', act: () => { p.hp = p.upgrades[1]; p.hunger = S.STAT_MAX; p.thirst = S.STAT_MAX; p.warmth = 5000; return 'Stats refilled'; } },
         { label: 'Give Crafting Materials', act: () => give([[I.wood, 100], [I.stick, 100], [I.stone, 100], [I.coal, 100]]) },
-        { label: 'Give Buildables (walls x10, traps x10)', act: () => give([[I.campfire, 1], [I.teleportPad, 1], [I.turret, 1], [I.farm, 1], [I.well, 1], [I.wall, 10], [I.gate, 10], [I.spikeTrap, 10], [I.landmine, 10], [I.woodWall, 10], [I.goldWall, 10], [I.decoy, 3], [I.bed, 1]]) },
+        { label: 'Give Buildables (walls x10, traps x10)', act: () => give([[I.campfire, 1], [I.teleportPad, 1], [I.turret, 1], [I.farm, 1], [I.well, 1], [I.wall, 10], [I.gate, 10], [I.spikeTrap, 10], [I.landmine, 10], [I.woodWall, 10], [I.goldWall, 10], [I.decoy, 3], [I.bed, 1], [I.beacon, 1], [I.stoneMine, 1], [I.sapling, 3]]) },
         { label: 'Give Hammer, Chest, Gold Turret, Boots, Backpack', act: () => give([[I.hammer, 1], [I.chest, 1], [I.goldTurret, 1], [I.boots, 1], [I.backpack, 1]]) },
         { label: 'Give All Tools (1 each)', act: () => give([[I.pickaxe, 1], [I.axe, 1], [I.hoe, 1], [I.bucket, 1], [I.fishingRod, 1], [I.goldPickaxe, 1], [I.goldAxe, 1], [I.goldHoe, 1], [I.goldBucket, 1], [I.goldFishingRod, 1]]) },
         { label: 'Give Food & Water (x50)', act: () => give([[I.berry, 50], [I.water, 50], [I.leaf, 50], [I.meat, 20]]) },
@@ -876,6 +876,12 @@
             for (const c of w.critters) if (!c.dead) { const d = S.dist(c, p); if (d < bd) { bd = d; best = c; } }
             if (!best) return 'No animals alive';
             p.setPos(best.x - 70, best.y); return 'Next to a ' + best.sp.name.toLowerCase();
+          } },
+        { label: 'Teleport to a Named Bot', act: () => {
+            const vs = w.entities.filter(e => e.vip && !e.gone);
+            if (!vs.length) return 'No named bots';
+            d.vipI = ((d.vipI | 0) + 1) % vs.length;
+            const b = vs[d.vipI]; p.setPos(b.x - 70, b.y); return 'Next to ' + b.name;
           } },
         { label: 'Teleport to Base', act: () => { p.team.spawn(p); return 'Teleported to a base'; } },
       ];
@@ -937,6 +943,8 @@
     update() {
       const w = S.world, p = w.player;
       w.update();
+      S.pickupNote.tick();
+      S.topNote.tick();
       S.flushGains();
       S.deathLog.tick();
       if (S.dev.freeze) w.time = S.dev.frozenAt;   // dev: hold the time of day
@@ -949,17 +957,19 @@
 
       // movement: each axis checks only the top-left point, so diagonals are faster
       const sp = (p.upgrades[0] + (p.gear.boots ? S.GEAR.bootsSpeed : 0)) * S.PLAYER_SPEED, map = w.map;
+      const sneak = Input.isDown('sneak'), sp2 = sneak ? S.SNEAK_SPEED : sp;     // sneaking: constant px per tick
       const step = (nx, ny) => {
+        if (sneak) { nx = Math.round(nx); ny = Math.round(ny); }       // whole pixels while sneaking, for exact wall placement
         if (map.solidAt(nx, ny, true)) return;
         if (map.wallCount && map.wallBox(nx - 6, ny - 6, nx + 16, ny + 16, true)) return;      // placed walls block the whole body (gates are open to you)
         p.setPos(nx, ny);
-        p.hunger--;
+        p.hunger -= S.HUNGER_PER_STEP;
         p.warmth = Math.min(p.warmth + 1, 10000);
       };
-      if (Input.isDown('left')) step(p.x - sp, p.y);
-      if (Input.isDown('up')) step(p.x, p.y - sp);
-      if (Input.isDown('down')) step(p.x, p.y + sp);
-      if (Input.isDown('right')) step(p.x + sp, p.y);
+      if (Input.isDown('left')) step(p.x - sp2, p.y);
+      if (Input.isDown('up')) step(p.x, p.y - sp2);
+      if (Input.isDown('down')) step(p.x, p.y + sp2);
+      if (Input.isDown('right')) step(p.x + sp2, p.y);
 
     }
 
@@ -970,7 +980,10 @@
       else if (key === K('use')) this.use(w);
       else if (key === K('pickup')) { if (!repeat) this.pickup(w); }
       else if (key === K('stats')) { if (!repeat) S.hud.showStats = !S.hud.showStats; }
-      else if (key === K('autofire')) { if (!repeat) p.autofire = !p.autofire; }
+      else if (key === K('autofire')) { if (!repeat) {
+        p.autofire = !p.autofire;
+        S.topNote.show('Auto fire ' + (p.autofire ? 'on' : 'off'), p.autofire ? '#8fe3a0' : '#cfe0f5');
+      } }
       else if (key === K('inventory')) { if (!repeat) Screens.push(S.screens.inventory); }
       else if (key === K('craft')) { if (!repeat) Screens.push(S.screens.inventory); }
       else if (key === K('hotbarPrev')) this.scrollHotbar(-1);
@@ -996,8 +1009,9 @@
         if (e.gone) continue;
         const it = e instanceof S.Turret ? (e.tier === 2 ? S.ITEMS.goldTurret : e.tier === 3 ? S.ITEMS.decoy : S.ITEMS.turret) : e instanceof S.Chest ? S.ITEMS.chest : e instanceof S.Campfire ? S.ITEMS.campfire
           : e instanceof S.Bed ? S.ITEMS.bed
+          : e instanceof S.Beacon ? S.ITEMS.beacon
           : e instanceof S.TeleportPad ? S.ITEMS.teleportPad
-          : e instanceof S.Farm ? S.ITEMS.farm : e instanceof S.Well ? S.ITEMS.well : e instanceof S.Gate ? S.ITEMS.gate : e instanceof S.GoldWall ? S.ITEMS.goldWall : e instanceof S.WoodWall ? S.ITEMS.woodWall : e instanceof S.Wall ? S.ITEMS.wall
+          : e instanceof S.Farm ? S.ITEMS.farm : e instanceof S.Well ? S.ITEMS.well : e instanceof S.Mine ? S.ITEMS.stoneMine : e instanceof S.Sapling ? S.ITEMS.sapling : e instanceof S.Gate ? S.ITEMS.gate : e instanceof S.GoldWall ? S.ITEMS.goldWall : e instanceof S.WoodWall ? S.ITEMS.woodWall : e instanceof S.Wall ? S.ITEMS.wall
           : e instanceof S.SpikeTrap ? S.ITEMS.spikeTrap : e instanceof S.Landmine && e.boom <= 0 ? S.ITEMS.landmine : null;
         if (!it) continue;
         const d = e instanceof S.Wall ? e.distTo(p.x + 5, p.y + 5) : S.dist(e, p);
@@ -1009,7 +1023,7 @@
       if (best instanceof S.Turret) best.die(w);
       else if (best instanceof S.Wall) best.remove(w);
       else if (best instanceof S.SpikeTrap || best instanceof S.Landmine) { best.gone = true; w.dirty = true; }   // a worn spike trap comes back as a fresh one
-      else { best.lit = false; best.gone = true; w.dirty = true; }
+      else { best.lit = false; best.gone = true; w.dirty = true; if (best === w.beacon) w.beacon = null; }
       S.deathLog.push([{ t: 'Picked up ' + item.name, c: '#8fe3a0' }]);
     }
 

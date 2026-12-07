@@ -209,7 +209,7 @@
     steps: [
       { t: 0, text: 'Move with W, A, S and D.', keys: ['W', 'A', 'S', 'D'] },
       { t: 210, text: 'Aim with the mouse: your barrel always follows the cursor.' },
-      { t: 410, text: 'Click or hold the mouse button to fire. Shots bounce off walls, so you can bank them around cover. Tab toggles auto fire.', keys: ['Click', 'Tab'] },
+      { t: 410, text: 'Click or hold the mouse button to fire. Shots bounce off walls, so you can bank them around cover. Tab toggles auto fire (an arrow by the ammo counter shows it is on).', keys: ['Click', 'Tab'] },
       { t: 540, text: 'Every kill earns you one upgrade point.' },
       { t: 700, text: 'Watch your ammo above the hotbar. Gold dots are ready, dark dots are out (with bounces left), and the bar shows reload. Your shots are gold.', hl: [124, 78, 152, 42] },
     ],
@@ -304,7 +304,7 @@
     title: 'Gathering', short: 'Gather', len: 940,
     steps: [
       { t: 0, text: 'Walk up to something you can collect: a tree, a rock, a bush or a lake.' },
-      { t: 90, text: 'Press E to collect. Trees drop wood, sticks and leaves, and now and then a sapling.', keys: ['E'], hl: [47, 40, 46, 48] },
+      { t: 90, text: 'Press E to collect. Trees drop wood, sticks and leaves, and now and then a sapling. Plant it with E and it grows wood for you.', keys: ['E'], hl: [47, 40, 46, 48] },
       { t: 250, text: 'Rocks give stone, coal and salt, plus a rare gold nugget. They shrink as you mine them.', keys: ['E'], hl: [52, 94, 36, 36] },
       { t: 430, text: 'Bushes give berries and lakes give water. E grabs everything within reach at once.', keys: ['E'], hl: [170, 44, 40, 86] },
       { t: 600, text: 'Scroll the mouse wheel to pick a hotbar slot. E also uses the selected item: a gold nugget becomes an upgrade point.', keys: ['Scroll', 'E'], hl: [96, 146, 208, 28] },
@@ -343,7 +343,7 @@
   CH.push({
     title: 'Survival', short: 'Survive', len: 800,
     steps: [
-      { t: 0, text: 'Hunger drains as you walk, thirst all the time, and warmth at night. When one reaches zero, you start losing health.', hl: [10, 14, 172, 92] },
+      { t: 0, text: 'Hunger drains as you walk, thirst all the time (1 every 5 seconds), and warmth at night. When one reaches zero, you start losing health.', hl: [10, 14, 172, 92] },
       { t: 220, text: 'Collect with E, then select berries or water in your hotbar and press E to use one. Each restores ' + S.BERRY_FOOD + ' hunger or ' + S.WATER_DRINK + ' thirst.', keys: ['E'] },
       { t: 400, text: 'At night your warmth drops fast. Stay outside in the cold and you will freeze.' },
       { t: 580, text: 'Craft a campfire and stand in its glow to warm up. It burns out after about 20 seconds: press E beside it to relight it, but never touch the flames.', keys: ['E'] },
@@ -356,7 +356,7 @@
       const wa = val(t, [[0, 0.85], [400, 0.85], [560, 0.15], [600, 0.15], [700, 0.9], [800, 0.9]]);
       ctx.globalAlpha = pop(t, 0); panel(10, 14, 172, 112);
       [['Health', hp, '#5fe07a'], ['Hunger', hu, '#ffb454'], ['Thirst', th, '#6cb8ff'], ['Warmth', wa, wa < 0.25 ? '#bfe6ff' : '#ff8a4a']]
-        .forEach(([n, v, c], i) => bar(20, 22 + i * 20, 152, v, c, n + ':' + Math.round(v * [100, 10000, 10000, 5000][i]), i > 0 && v < 0.25, t));
+        .forEach(([n, v, c], i) => bar(20, 22 + i * 20, 152, v, c, n + ':' + Math.round(v * [100, S.STAT_MAX, S.STAT_MAX, 5000][i]), i > 0 && v < 0.25, t));
       ctx.font = 'bold 8px monospace'; ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
       ctx.fillText(night > 0.5 ? 'Night' : 'Day', 20, 111);
       ctx.fillStyle = 'rgba(255,215,94,0.8)'; ctx.fillRect(64, 107, 54, 8);
@@ -395,7 +395,7 @@
       { t: 560, text: 'A turret guards its spot and fires at enemies within about a screen of it.' },
       { t: 760, text: 'Place a teleport pad where you stand, with the cursor pointing at its destination. Anyone who steps on it is sent there.', keys: ['E'] },
       { t: 1000, text: 'Press F beside a turret, campfire or teleport pad to pick it up again. Whatever you leave placed is saved with your game.', keys: ['F'] },
-      { t: 1220, text: 'A farm grows berries and a well fills with water, one every 3 seconds up to 30. Press E beside it to collect.', keys: ['E'] },
+      { t: 1220, text: 'A farm grows berries, a well fills with water, a mine fills with stone and a planted sapling grows wood: one every 3 seconds up to 30. Press E beside it to collect, F to pick it up.', keys: ['E'] },
     ],
     draw(t) {
       const sel = t < 190 ? -1 : Math.min(4, Math.floor((t - 190) / 36));
@@ -440,6 +440,7 @@
         tag('goes here', 345, 120, '#cfe0f5', pop(t, 800));
       }
       put(sp.farm(), 290, 100, pop(t, 1230)); put(sp.well(), 350, 120, pop(t, 1250));
+      put(sp.stoneMine(), 290, 165, pop(t, 1270)); put(sp.tree(1, 1), 375, 72, pop(t, 1290));
       if (t >= 780) {
         const P = path(t, [[780, 240, 145], [860, 240, 145], [880, 240, 112], [910, 240, 112], [930, 240, 145], [931, 345, 145], [1010, 345, 145], [1070, 335, 92], [9999, 335, 92]]);
         tank('blue', P.x, P.y, 0, pop(t, 780), true);
@@ -470,9 +471,9 @@
     steps: [
       { t: 0, text: 'Tools boost what you collect. Craft one, drag it into the hotbar and select it: only the selected tool counts, and it never wears out.', hl: [96, 146, 208, 28] },
       { t: 170, text: 'A pickaxe doubles the loot from a rock and an axe doubles it from a tree, with the same drop chances.', keys: ['E'], hl: [47, 40, 46, 48] },
-      { t: 470, text: 'A hoe gives an extra berry from a bush and 50% more from a farm. A bucket does the same for water and wells.', keys: ['E'], hl: [170, 44, 40, 86] },
+      { t: 470, text: 'A hoe gives an extra berry from a bush and 50% more from a farm. A bucket does the same for water and wells, a pickaxe for mines and an axe for planted saplings.', keys: ['E'], hl: [170, 44, 40, 86] },
       { t: 760, text: 'A fishing rod gives a chance of a Fish at a lake instead of water. Fish restores far more hunger than a berry.', keys: ['E'], hl: [170, 94, 40, 36] },
-      { t: 960, text: 'Gold tools cost 3 gold nuggets each: triple loot, two extra berries or water, a better catch rate and 100% more from farms and wells.', keys: ['E'] },
+      { t: 960, text: 'Gold tools cost 3 gold nuggets each: triple loot, two extra berries or water, a better catch rate and 100% more from farms, wells, mines and saplings.', keys: ['E'] },
     ],
     draw(t) {
       full(0);
@@ -1127,7 +1128,7 @@
   CH.push({
     title: 'Bots: Types', short: 'Types', len: 1560,
     steps: [
-      { t: 0, text: 'Every bot has a name and a fixed personality, set by its team and number, so the same bot plays the same way every session. Each type has its own tank: rushers an arrowhead hull with a short cannon, snipers a slim hull with a long scoped barrel, tanks a wide treaded hull, scavengers a loot sack, balanced bots a teal trim.' },
+      { t: 0, text: 'Every bot has a name and a fixed personality, set by its team and number, so the same bot plays the same way every session. Each type has its own tank: rushers an arrowhead hull with a short cannon, snipers a slim hull with a long scoped barrel, tanks a wide treaded hull, scavengers a brass barrel, balanced bots a teal trim.' },
       { t: 250, text: 'It sets how far away a bot likes to fight: rushers charge in close, snipers hang back, and the rest sit in between.' },
       { t: 500, text: 'Personality also decides what a bot upgrades. Balanced bots are the most common, about a third of the army.' },
       { t: 760, text: 'On top of that, a bot may have a style. Yellow spikes ram (they flash first), a sandbag ring camps and shoots, white stripes run in and out.' },

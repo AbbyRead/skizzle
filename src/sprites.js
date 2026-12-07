@@ -181,6 +181,83 @@
 
   // ---------- map sprites ----------
   const cache = new Map();
+  // Named bots (S.VIPS): a phoenix, a spaceship and a bat instead of the personality hull. The hull is
+  // painted in the hull's own space (14, 13 is the centre, same as the other tanks) and keeps the team
+  // colours (wing tips / trim), so the side still reads. The barrel + hub are drawn live like any tank.
+  function paintVipHull(c, vip, hi, mid, lo, edge) {
+    const mir = pts => pts.map(p => [28 - p[0], p[1]]);
+    const both = (pts, fill, stroke, lw) => {
+      for (const q of [pts, mir(pts)]) { poly(c, q); c.fillStyle = fill; c.fill(); if (stroke) { c.lineWidth = lw || 1; c.strokeStyle = stroke; c.stroke(); } }
+    };
+    c.lineJoin = 'round';
+    if (vip === 'phoenix') {
+      // tail feathers (flame colours), wings with a team-coloured edge, golden body, beak, crest
+      for (const [pts, col] of [[[[14, 19], [9, 27], [12.5, 24.5], [14, 29], [15.5, 24.5], [19, 27]], '#ff5a1f'], [[[14, 19], [11, 26], [14, 23], [17, 26]], '#ffd23a']]) {
+        poly(c, pts); c.fillStyle = col; c.fill(); c.lineWidth = 0.8; c.strokeStyle = '#7a2a00'; c.stroke();
+      }
+      const wing = [[12, 9], [6, 3.5], [1, 5], [3.5, 9], [0.5, 12], [4, 14.5], [2, 18.5], [6.5, 18], [12, 17]];
+      both(wing, linear(c, 0, 4, 12, 18, [[0, '#ff3d12'], [0.55, '#ff8a1f'], [1, '#ffd23a']]), mid, 1.6);
+      c.strokeStyle = 'rgba(255,255,255,0.35)'; c.lineWidth = 0.8;
+      for (const q of [wing, mir(wing)]) { c.beginPath(); c.moveTo(q[0][0], q[0][1] + 1); c.lineTo(q[3][0], q[3][1] + 0.5); c.moveTo(q[0][0], q[0][1] + 3); c.lineTo(q[5][0], q[5][1]); c.stroke(); }
+      poly(c, [[14, 3.5], [18, 9], [17.2, 19], [14, 22], [10.8, 19], [10, 9]]);
+      c.fillStyle = linear(c, 10, 4, 18, 22, [[0, '#ffe45e'], [0.5, '#ffa21f'], [1, '#e8531a']]); c.fill(); c.lineWidth = 1.2; c.strokeStyle = '#7a2a00'; c.stroke();
+      poly(c, [[14, 0.5], [16.2, 4.5], [11.8, 4.5]]); c.fillStyle = '#ffcf33'; c.fill(); c.lineWidth = 0.8; c.strokeStyle = '#7a4a00'; c.stroke();
+      c.fillStyle = '#ff3d12'; c.fillRect(13.3, 0, 1.4, 2.2);                                  // crest
+      c.fillStyle = '#2a1000'; c.fillRect(12.2, 5.4, 1.1, 1.1); c.fillRect(14.7, 5.4, 1.1, 1.1);   // eyes
+      c.fillStyle = hi; c.fillRect(13, 18.5, 2, 1.8);                                           // team mark on the chest
+    } else if (vip === 'spaceship') {
+      // swept wings in the team colour, silver fuselage, cyan cockpit, engine flames
+      const wing = [[10.5, 11], [0.5, 22], [1.5, 25.5], [10, 21.5]];
+      both(wing, linear(c, 0, 11, 10, 25, [[0, hi], [0.5, mid], [1, lo]]), edge, 1.4);
+      c.fillStyle = '#7fe8ff';
+      for (const x of [11.3, 15.7]) c.fillRect(x, 23, 1.7, 3.2);                               // engine flames
+      c.fillStyle = '#e8fdff'; for (const x of [11.9, 16.3]) c.fillRect(x, 23, 0.6, 2);
+      poly(c, [[14, 0.5], [18.5, 9], [19, 20], [14, 23.5], [9, 20], [9.5, 9]]);
+      c.fillStyle = linear(c, 9, 2, 19, 22, [[0, '#f4f7fb'], [0.5, '#b4bcc8'], [1, '#6c7584']]); c.fill(); c.lineWidth = 1.3; c.strokeStyle = '#2b303a'; c.stroke();
+      c.fillStyle = mid; c.fillRect(10.2, 17, 7.6, 1.5);                                       // team stripe
+      c.beginPath(); c.ellipse(14, 9, 2.6, 4, 0, 0, TAU);
+      c.fillStyle = linear(c, 11, 5, 17, 13, [[0, '#d8fbff'], [1, '#2f9fd0']]); c.fill(); c.lineWidth = 0.9; c.strokeStyle = '#17415a'; c.stroke();
+    } else {                                                                                   // bat
+      const wing = [[12, 9.5], [7, 4], [1, 6.5], [2, 12], [4.5, 11], [5, 16.5], [8, 14.5], [9.5, 19.5], [12, 17]];
+      both(wing, linear(c, 0, 4, 12, 19, [[0, '#4a2a6e'], [0.6, '#2a1740'], [1, lo]]), mid, 1.5);
+      c.strokeStyle = 'rgba(190,150,240,0.45)'; c.lineWidth = 0.8;                             // wing bones
+      for (const q of [wing, mir(wing)]) { c.beginPath(); c.moveTo(q[0][0], q[0][1]); c.lineTo(q[2][0], q[2][1] + 0.5); c.moveTo(q[0][0], q[0][1] + 1); c.lineTo(q[5][0], q[5][1] - 1); c.stroke(); }
+      both([[10.8, 5], [10.6, 0.5], [13, 3.6]], '#2a1740', '#0d0618', 1);                       // ears
+      c.beginPath(); c.ellipse(14, 12.5, 4.6, 6.8, 0, 0, TAU);
+      c.fillStyle = linear(c, 9, 6, 19, 19, [[0, '#6a4a92'], [1, '#1c0f2e']]); c.fill(); c.lineWidth = 1.2; c.strokeStyle = '#0d0618'; c.stroke();
+      c.fillStyle = '#ff2a2a'; c.fillRect(11.6, 6.2, 1.5, 1.5); c.fillRect(14.9, 6.2, 1.5, 1.5);  // eyes
+      c.fillStyle = '#fff'; c.fillRect(12.6, 9.2, 0.9, 1.6); c.fillRect(14.5, 9.2, 0.9, 1.6);   // fangs
+      c.fillStyle = hi; c.fillRect(12.5, 17.5, 3, 1.4);                                         // team mark on the belly
+    }
+  }
+
+  // Barrels of the named bots, drawn rotated about the tank centre (ctx already translated + rotated).
+  function paintVipTop(ctx, vip) {
+    if (vip === 'phoenix') {                            // golden beak cannon, flame hub
+      poly(ctx, [[2, -3], [12, -1.4], [17, 0], [12, 1.4], [2, 3]]);
+      ctx.fillStyle = linear(ctx, 0, -3, 0, 3, [[0, '#ffe45e'], [1, '#e8861a']]); ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = '#7a2a00'; ctx.stroke();
+      ctx.fillStyle = '#ff3d12'; ctx.fillRect(2, -1, 5, 2);
+      ctx.beginPath(); ctx.arc(0, 0, 3.8, 0, TAU); ctx.fillStyle = '#ff8a1f'; ctx.fill(); ctx.lineWidth = 1.2; ctx.strokeStyle = '#7a2a00'; ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, 1.6, 0, TAU); ctx.fillStyle = '#fff2a8'; ctx.fill();
+    } else if (vip === 'spaceship') {                   // twin lasers, glowing hub
+      for (const y of [-3.2, 1.8]) {
+        ctx.fillStyle = '#39434f'; ctx.strokeStyle = '#161a20'; ctx.lineWidth = 0.8;
+        ctx.beginPath(); ctx.rect(2, y, 13, 1.4); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#7fe8ff'; ctx.fillRect(13, y, 3, 1.4);
+      }
+      ctx.beginPath(); ctx.arc(0, 0, 3.4, 0, TAU); ctx.fillStyle = '#2b303a'; ctx.fill(); ctx.lineWidth = 1.2; ctx.strokeStyle = '#0d1014'; ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, 1.7, 0, TAU); ctx.fillStyle = '#7fe8ff'; ctx.fill();
+    } else {                                            // bat: short dark barrel with fangs, red-eyed hub
+      ctx.fillStyle = linear(ctx, 0, -2.2, 0, 2.2, [[0, '#5a3a80'], [1, '#1c0f2e']]); ctx.strokeStyle = '#0d0618'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.rect(2, -2.2, 10, 4.4); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff';
+      poly(ctx, [[12, -2.2], [14.5, -2.2], [12, 0.4]]); ctx.fill();
+      poly(ctx, [[12, 2.2], [14.5, 2.2], [12, -0.4]]); ctx.fill();
+      ctx.beginPath(); ctx.arc(0, 0, 3.6, 0, TAU); ctx.fillStyle = '#2a1740'; ctx.fill(); ctx.lineWidth = 1.2; ctx.strokeStyle = '#0d0618'; ctx.stroke();
+      ctx.fillStyle = '#ff2a2a'; ctx.fillRect(-1.2, -1.2, 2.4, 2.4);
+    }
+  }
+
   function cached(key, build) {
     let v = cache.get(key);
     if (!v) { v = build(); cache.set(key, v); }
@@ -273,6 +350,7 @@
     },
     // Decoy dummy and bed: anchored at the entity's centre (x + 16, y + 16), like the turret.
     decoy() { return cached('decoy', () => make(44, 52, 22, 30, c => at(c, 22, 30, 1, cc => paintDecoy(cc)))); },
+    beacon() { return cached('beacon', () => make(48, 48, 24, 24, c => at(c, 24, 24, 1, cc => paintBeacon(cc)))); },
     bed() { return cached('bed', () => make(48, 36, 24, 18, c => at(c, 24, 18, 1, cc => paintBed(cc)))); },
     // Storage chest (32x32, centred like the farm); the icon is the same picture.
     chest() { return cached('chest', () => make(32, 32, 16, 16, c => paintChest(c))); },
@@ -281,14 +359,15 @@
     // toward whatever the tank is aiming at. The player gets a white rim. Bots also differ by
     // personality (arch: rusher / sniper / tank / scavenger / balanced): a different hull silhouette and
     // barrel, so the type reads from the tank itself. Draw only; hit radii and speeds don't change.
-    tank(team, isPlayer, arch) {
-      return cached('tank' + team + (isPlayer ? 'P' : '') + (arch || ''), () => make(32, 32, 16, 15, c => {
+    tank(team, isPlayer, arch, vip) {
+      return cached('tank' + team + (isPlayer ? 'P' : '') + (arch || '') + (vip ? '#' + vip : ''), () => make(32, 32, 16, 15, c => {
         c.translate(2, 2);
         const red = team === 'red';
         const hi = red ? '#ff8f86' : '#6f98ff', mid = red ? '#d23a34' : '#2f5fd6', lo = red ? '#7a1712' : '#17389a';
         const edge = red ? '#3d0a08' : '#0a1a4d';
         const body = (x0, y0, x1, y1) => linear(c, x0, y0, x1, y1, [[0, hi], [0.5, mid], [1, lo]]);
         shadow(c, 14, 21, 9, 3);
+        if (vip) { paintVipHull(c, vip, hi, mid, lo, edge); return; }
         if (isPlayer) {
           c.beginPath(); c.roundRect(5.5, 4.5, 17, 17, 3);
           c.fillStyle = 'rgba(255,255,255,0.95)'; c.fill();
@@ -320,15 +399,9 @@
           c.strokeStyle = '#3f4652'; c.lineWidth = 1; c.stroke();
           c.fillStyle = '#3f4652';
           for (const [x, y] of [[10, 9], [18, 9], [10, 17], [18, 17]]) { c.beginPath(); c.arc(x, y, 0.9, 0, TAU); c.fill(); }
-        } else if (arch === 'scavenger') {                // plain hull with a loot sack strapped on
+        } else if (arch === 'scavenger') {                // plain hull (the brass barrel marks the type)
           c.beginPath(); c.roundRect(7, 6, 14, 14, 2);
           c.fillStyle = body(7, 6, 21, 20); c.fill(); c.lineWidth = 1.5; c.strokeStyle = edge; c.stroke();
-          c.strokeStyle = '#5a3a14'; c.lineWidth = 2.2;                       // strap
-          c.beginPath(); c.moveTo(7, 9); c.lineTo(21, 19); c.stroke();
-          c.beginPath(); c.arc(21, 19.5, 5.2, 0, TAU);                          // sack
-          c.fillStyle = radial(c, 19.5, 17.5, 1, 6, [[0, '#f1c866'], [0.7, '#d9a441'], [1, '#9a6c1c']]);
-          c.fill(); c.strokeStyle = '#4a2f0a'; c.lineWidth = 1.2; c.stroke();
-          poly(c, [[18.5, 15], [23.5, 15], [21, 18]]); c.fillStyle = '#8a5a1c'; c.fill(); c.stroke();
         } else {                                          // balanced (and the player): the original cube
           c.beginPath(); c.roundRect(7, 6, 14, 14, 2);
           c.fillStyle = body(7, 6, 21, 20);
@@ -341,11 +414,13 @@
         }
       }));
     },
-    drawTankTop(ctx, sx, sy, angle, arch) {
+    drawTankTop(ctx, sx, sy, angle, arch, vip) {
       ctx.save(); ctx.translate(Math.round(sx), Math.round(sy)); ctx.rotate(angle);
       ctx.lineJoin = 'round';
       const grey = (y0, y1) => linear(ctx, 0, y0, 0, y1, [[0, '#dfe2e7'], [1, '#aeb3bb']]);
-      if (arch === 'rusher') {                            // short wide cannon, orange muzzle
+      if (vip) {
+        paintVipTop(ctx, vip);
+      } else if (arch === 'rusher') {                            // short wide cannon, orange muzzle
         ctx.fillStyle = grey(-3.5, 3.5); ctx.strokeStyle = '#6f747d'; ctx.lineWidth = 1;
         ctx.beginPath(); ctx.rect(2, -3.5, 8, 7); ctx.fill(); ctx.stroke();
         ctx.fillStyle = '#ff8a1f'; ctx.fillRect(8.5, -3.5, 2.5, 7);
@@ -399,6 +474,18 @@
           c.fillStyle = '#4ec04e'; c.fillRect(x - 3, y - 2, 6, 5);
           c.fillStyle = '#e0303a'; c.fillRect(x - 1, y - 1, 3, 3);
         }
+      }));
+    },
+    stoneMine() {
+      return cached('stoneMine', () => make(32, 32, 16, 16, c => {
+        c.fillStyle = '#4a4e58'; c.fillRect(2, 2, 28, 28);
+        c.fillStyle = '#7d828e';
+        for (const [x, y, w, h] of [[3, 3, 9, 6], [16, 3, 12, 7], [3, 21, 9, 7], [21, 21, 8, 7]]) c.fillRect(x, y, w, h);
+        c.fillStyle = '#15161a'; c.fillRect(9, 11, 14, 17);              // tunnel mouth
+        c.fillStyle = '#7a4a22';                                          // timber frame
+        c.fillRect(7, 9, 3, 19); c.fillRect(22, 9, 3, 19); c.fillRect(7, 8, 18, 3);
+        c.fillStyle = '#a8adb8';                                          // stone pile at the door
+        for (const [x, y, r] of [[13, 26, 2.6], [18, 26, 2.2], [16, 23.5, 2.2]]) { c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill(); }
       }));
     },
     well() {
@@ -594,6 +681,21 @@
     c.fillStyle = 'rgba(255,255,255,0.35)'; c.fillRect(-2, -8, 19, 3);                 // folded edge
   }
 
+  // Respawn beacon seen from above: stone base plate, short post and a glowing cyan crystal. Painted around the origin.
+  function paintBeacon(c) {
+    shadow(c, 0, 9, 12, 4);
+    c.fillStyle = linear(c, 0, -2, 0, 12, [[0, '#8d9299'], [1, '#4d5258']]);
+    c.beginPath(); c.ellipse(0, 7, 11, 5.5, 0, 0, TAU); c.fill();
+    c.strokeStyle = '#2b2e33'; c.lineWidth = 1.2; c.stroke();
+    c.fillStyle = '#5d6168'; c.fillRect(-2.5, -3, 5, 10);
+    c.strokeStyle = 'rgba(120,235,255,0.35)'; c.lineWidth = 3;
+    c.beginPath(); c.arc(0, -9, 9, 0, TAU); c.stroke();                                 // glow ring
+    c.fillStyle = linear(c, -5, -17, 5, -2, [[0, '#d8fbff'], [0.5, '#4fd6f0'], [1, '#168db0']]);
+    poly(c, [[0, -19], [6, -9], [0, -1], [-6, -9]]); c.fill();                          // crystal
+    c.strokeStyle = '#0b5a73'; c.lineWidth = 1; c.stroke();
+    c.fillStyle = 'rgba(255,255,255,0.7)'; poly(c, [[-1, -16], [-4, -9.5], [-1.5, -9.5]]); c.fill();
+  }
+
   // ---------- item icons (32x32, painted around (16,16)) ----------
   const ICONS = {
     sapling(c) {
@@ -755,6 +857,7 @@
     goldWall(c) { paintWallIcon(c, 'gold'); },
     decoy(c) { at(c, 16, 18, 0.62, cc => paintDecoy(cc)); },
     bed(c) { at(c, 16, 17, 0.8, cc => paintBed(cc)); },
+    beacon(c) { at(c, 16, 18, 0.85, cc => paintBeacon(cc)); },
     meat(c) {
       shadow(c, 16, 27, 11, 2.5);
       c.fillStyle = '#efe4d2'; c.strokeStyle = '#8a7a64'; c.lineWidth = 1.2;       // bone
@@ -1056,7 +1159,7 @@
   };
 
   sprites.icon = function (key) {
-    if (key === 'farm' || key === 'well') return sprites[key]();
+    if (key === 'farm' || key === 'well' || key === 'stoneMine') return sprites[key]();
     return cached('icon' + key, () => {
       const paint = ICONS[key];
       return make(32, 32, 0, 0, c => { if (paint) paint(c); });

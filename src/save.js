@@ -23,14 +23,16 @@
       else if (e instanceof S.TeleportPad) out.push(['pad', e.x, e.y, e.target.x, e.target.y]);
       else if (e instanceof S.Farm) out.push(['farm', e.x, e.y, e.stock, e.timer]);
       else if (e instanceof S.Well) out.push(['well', e.x, e.y, e.stock, e.timer]);
+      else if (e instanceof S.Mine) out.push(['stonemine', e.x, e.y, e.stock, e.timer]);
+      else if (e instanceof S.Sapling) out.push(['tree', e.x, e.y, e.stock, e.timer]);
       else if (e instanceof S.Gate) out.push(['gate', e.x, e.y, e.vert ? 1 : 0, e.hp]);
       else if (e instanceof S.GoldWall) out.push(['goldwall', e.x, e.y, e.vert ? 1 : 0, e.hp]);
       else if (e instanceof S.WoodWall) out.push(['woodwall', e.x, e.y, e.vert ? 1 : 0, e.hp]);
       else if (e instanceof S.Bed) out.push(['bed', e.x, e.y, 0, 0]);
+      else if (e instanceof S.Beacon) out.push(['beacon', e.x, e.y, 0, 0]);
       else if (e instanceof S.Wall) out.push(['wall', e.x, e.y, e.vert ? 1 : 0, e.hp]);
       else if (e instanceof S.SpikeTrap) out.push(['spike', e.x, e.y, e.hits, 0]);
       else if (e instanceof S.Landmine) { if (e.boom <= 0) out.push(['mine', e.x, e.y, 0, 0]); }
-      else if (e.planted) out.push(['tree', e.x, e.y, 0, 0]);
     }
     return out;
   }
@@ -58,12 +60,20 @@
           const item = Array.isArray(en) ? S.ITEM_BY_ID.get(en[0]) : null, n = Array.isArray(en) ? Math.floor(en[1]) : 0;
           if (item && item !== S.ITEMS.none && n > 0) { ch.inv.slots[i].item = item; ch.inv.slots[i].count = n; }
         });
-      } else if (type === 'tree') w.plantTree(x, y);
+      } else if (type === 'stonemine' || type === 'tree') {      // 'tree' = planted sapling (older saves have a = b = 0)
+        const e = type === 'tree' ? w.plantTree(x, y) : w.add(new S.Mine(x, y));
+        e.stock = Math.max(0, Math.min(Math.floor(a), S.PRODUCE_MAX)); e.timer = Math.max(0, Math.min(Math.floor(b), S.PRODUCE_TICKS));
+      }
       else if (type === 'wall') w.addWall(new S.Wall(x, y, a === 1, Math.min(b, S.WALL.hp)));
       else if (type === 'gate') w.addWall(new S.Gate(x, y, a === 1, Math.min(b, S.GATE.hp)));
       else if (type === 'goldwall') w.addWall(new S.GoldWall(x, y, a === 1, Math.min(b, S.GOLD_WALL.hp)));
       else if (type === 'woodwall') w.addWall(new S.WoodWall(x, y, a === 1, Math.min(b, S.WOOD_WALL.hp)));
       else if (type === 'bed') w.add(new S.Bed(x, y));
+      else if (type === 'beacon') {          // reloading starts the player at the beacon instead of base
+        if (w.beacon && !w.beacon.gone) continue;
+        w.beacon = w.add(new S.Beacon(x, y));
+        w.player.setPos(x, y);
+      }
       else if (type === 'spike') w.add(new S.SpikeTrap(x, y, Math.max(1, Math.min(a, S.SPIKE.hits))));
       else if (type === 'mine') w.add(new S.Landmine(x, y));
     }

@@ -258,6 +258,7 @@
       this.player = null;
       this.chestOpen = null;      // set by Chest.use, picked up by GameScreen.use
       this.bedUsed = false;       // set by Bed.use, picked up by GameScreen.use
+      this.beacon = null;         // the one active Respawn Beacon (or null); see Player.die
       this.fireNear = 0;          // set by Campfire.use, read by raw food: 0 none, 1 lit fire in reach, 2 fire just relit
       this.upgradedText = '';
       this.build();
@@ -305,6 +306,8 @@
       const b = new S.Bot(team);
       b.num = ++team.nextNum;
       b.name = S.botName(team.name, b.num);       // draw / death log only
+      const vip = S.vipFor(team.name, b.num);     // F3mboyPhoenix, ApolloX939, Spooky: name + look only
+      if (vip) { b.name = vip.name; b.vip = vip.look; }
       team.spawn(b);
       this.add(b);
       team.add(b);
@@ -313,7 +316,7 @@
     }
 
     // Item placement helpers (used by the item table)
-    plantTree(x, y) { const t = new S.Tree(this); t.x = x; t.y = y; t.planted = true; this.add(t); }
+    plantTree(x, y) { return this.add(new S.Sapling(x, y)); }
     placeCampfire(x, y) { this.add(new S.Campfire(x, y)); }
     placeTurret(x, y, tier) {
       const t = new S.Turret(this, x, y, tier);
@@ -344,6 +347,22 @@
         return false;
       }
       this.add(new S.Bed(p.x, p.y));
+      return true;
+    }
+    // Respawn beacon at the player's feet. One at a time; refused on rock, inside a wall or in either base.
+    placeBeacon() {
+      const p = this.player, cx = p.x + 16, cy = p.y + 16;
+      const b = this.map.blockAt(cx, cy);
+      if (this.beacon && !this.beacon.gone) {
+        S.deathLog.push([{ t: 'You already have a beacon placed (F to pick it up)', c: '#ffb36b' }]);
+        return false;
+      }
+      if (b.solid || b.id === 3 || b.id === 4 || this.map.wallAt(cx, cy)) {
+        S.deathLog.push([{ t: "Can't place that here", c: '#ffb36b' }]);
+        return false;
+      }
+      this.beacon = this.add(new S.Beacon(p.x, p.y));
+      S.deathLog.push([{ t: 'Beacon set: you respawn here once', c: '#8fe3a0' }]);
       return true;
     }
     // Spike trap / landmine at the player's feet. Refused (item kept) on rock or inside a base.
