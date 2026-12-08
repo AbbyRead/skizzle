@@ -1287,6 +1287,7 @@
 
   async function downloadSpriteCache(zipFilename) {
     const zip = new JSZip();
+    let fileCount = 0;
 
     for (const [name, canvas] of cache) {
       const blob = await new Promise(resolve => {
@@ -1300,6 +1301,12 @@
 
       const filename = name.replace(/[^a-z0-9_-]/gi, '_') + '.png';
       zip.file(filename, blob);
+      fileCount++;
+    }
+
+    if (fileCount === 0) {
+      console.error('Export aborted: no sprites were available to export.');
+      return false;
     }
 
     const blob = await zip.generateAsync({ type: 'blob' });
@@ -1313,6 +1320,8 @@
     a.remove();
 
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+    return true;
   }
 
   S.exportSprites = async function () {
