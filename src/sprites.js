@@ -1165,7 +1165,127 @@
       return make(32, 32, 0, 0, c => { if (paint) paint(c); });
     });
   };
-  S.exportSprites = async function () {
+  function buildExportCatalog() {
+    // Build every tree variant.
+    for (let i = 0; i < 3; i++) sprites.tree(i, 0);
+
+    // Build fixed map sprites.
+    sprites.lake();
+    sprites.bush();
+    sprites.decoy();
+    sprites.beacon();
+    sprites.bed();
+    sprites.chest();
+    sprites.farm();
+    sprites.stoneMine();
+    sprites.well();
+    sprites.playerBullet();
+    sprites.mine();
+
+    // Build both campfire states and every animation frame.
+    for (const lit of [false, true]) {
+      const frames = lit ? 3 : 1;
+      for (let frame = 0; frame < frames; frame++) {
+        sprites.campfire(lit, frame);
+      }
+    }
+
+    // Build every pad animation frame.
+    for (let frame = 0; frame < 4; frame++) {
+      sprites.pad(frame);
+    }
+
+    // Build turret bases.
+    sprites.turretBase(1);
+    sprites.turretBase(2);
+
+    // Build both teams' bullets.
+    sprites.bullet('red');
+    sprites.bullet('blue');
+
+    // Build every tank hull variant.
+    const arches = [
+      undefined,
+      'rusher',
+      'sniper',
+      'tank',
+      'scavenger',
+      'balanced',
+    ];
+
+    for (const team of ['red', 'blue']) {
+      for (const isPlayer of [false, true]) {
+        for (const arch of arches) {
+          sprites.tank(team, isPlayer, arch);
+        }
+      }
+
+      for (const vip of ['phoenix', 'spaceship', 'bat']) {
+        sprites.tank(team, false, undefined, vip);
+      }
+    }
+
+    // Export the normally live-drawn turret tops.
+    cached('turretTop', () => make(48, 32, 16, 16, c => {
+      sprites.drawTurretTop(c, 16, 16, 0, false);
+    }));
+
+    cached('turretTopGold', () => make(48, 32, 16, 16, c => {
+      sprites.drawTurretTop(c, 16, 16, 0, true);
+    }));
+
+    // Export the normally live-drawn tank tops.
+    for (const arch of arches) {
+      const name = 'tankTop' + (arch || 'default');
+
+      cached(name, () => make(48, 32, 16, 16, c => {
+        sprites.drawTankTop(c, 16, 16, 0, arch);
+      }));
+    }
+
+    for (const vip of ['phoenix', 'spaceship', 'bat']) {
+      cached('tankTop' + vip, () => make(48, 32, 16, 16, c => {
+        sprites.drawTankTop(c, 16, 16, 0, undefined, vip);
+      }));
+    }
+
+    // Build every wall style, orientation, and damage tier.
+    for (const kind of ['stone', 'wood', 'gold']) {
+      for (const vert of [false, true]) {
+        for (let tier = 0; tier <= 2; tier++) {
+          sprites.wall(vert, tier, kind);
+        }
+      }
+    }
+
+    // Build every gate orientation and damage tier.
+    for (const vert of [false, true]) {
+      for (let tier = 0; tier <= 2; tier++) {
+        sprites.gate(vert, tier);
+      }
+    }
+
+    // Build every spike trap wear state.
+    for (let wear = 0; wear <= 2; wear++) {
+      sprites.spikes(wear);
+    }
+
+    // Build every critter, direction, and walking frame.
+    for (const kind of ['cow', 'pig', 'chicken']) {
+      for (const dir of [-1, 1]) {
+        for (let frame = 0; frame < 2; frame++) {
+          sprites.critter(kind, dir, frame);
+        }
+      }
+    }
+
+    // Build every item icon.
+    for (const key of Object.keys(ICONS)) {
+      sprites.icon(key);
+    }
+  }
+
+  async function downloadSpriteCache(zipFilename) {
     const zip = new JSZip();
 
     for (const [name, canvas] of cache) {
@@ -1187,12 +1307,21 @@
     const a = document.createElement('a');
 
     a.href = url;
-    a.download = 'cached-sprites.zip';
+    a.download = zipFilename;
     document.body.appendChild(a);
     a.click();
     a.remove();
 
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  S.exportSprites = async function () {
+    return downloadSpriteCache('cached-sprites.zip');
+  };
+
+  S.exportAllSprites = async function () {
+    buildExportCatalog();
+    return downloadSpriteCache('sprites.zip');
   };
 
   S.sprites = sprites;

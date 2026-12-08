@@ -150,7 +150,12 @@
     }
     if (k === 'o' && !Input.capture) {
       e.preventDefault();
-      Skizzle.exportSprites('cached-sprites.zip');
+
+      if (e.shiftKey) {
+        Skizzle.exportAllSprites();
+      } else {
+        Skizzle.exportSprites();
+      }
     }
 
     if (!down.has(k)) { down.add(k); queued.add(k); }
